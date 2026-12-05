@@ -1,0 +1,200 @@
+---
+import logoFooter from '../assets/icons/logo-footer.svg';
+import pin from '../assets/icons/pin.svg';
+import phone from '../assets/icons/phone.svg';
+import mail from '../assets/icons/mail.svg';
+import clock from '../assets/icons/clock.svg';
+import facebook from '../assets/icons/facebook.svg';
+import instagram from '../assets/icons/instagram.svg';
+import tiktok from '../assets/icons/tiktok.svg';
+import { site, footerQuickLinks } from '../data/site';
+
+const year = new Date().getFullYear();
+---
+
+<footer class="footer">
+  <div class="footer__top">
+    <nav class="footer__col" aria-label="Quick links">
+      <h2 class="footer__heading">Quick Links</h2>
+      <ul class="footer__links">
+        {
+          footerQuickLinks.map((item) => (
+            <li>
+              <a href={`/category/${item.slug}/`}>{item.label}</a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+
+    <div class="footer__col footer__col--general">
+      <h2 class="footer__heading">General</h2>
+      <ul class="footer__contact">
+        <li>
+          <img src={pin.src} width="20" height="20" alt="" loading="lazy" />
+          <span>{site.address}</span>
+        </li>
+        <li>
+          <img src={phone.src} width="20" height="20" alt="" loading="lazy" />
+          <a href={`tel:${site.phoneE164}`}>{site.phoneDisplay}</a>
+        </li>
+        <li>
+          <img src={mail.src} width="20" height="20" alt="" loading="lazy" />
+          <a href={`mailto:${site.email}`}>{site.email}</a>
+        </li>
+        <li>
+          <img src={clock.src} width="20" height="20" alt="" loading="lazy" />
+          <span>{site.hours}</span>
+        </li>
+      </ul>
+    </div>
+
+    <img class="footer__logo" src={logoFooter.src} width="826" height="182" alt="" loading="lazy" />
+  </div>
+
+  <div class="footer__bottom">
+    <div class="footer__meta">
+      <ul class="footer__social">
+        <li>
+          <a href={site.social.facebook} target="_blank" rel="noopener" aria-label="Nightbloom on Facebook">
+            <img src={facebook.src} width="20" height="20" alt="" loading="lazy" />
+          </a>
+        </li>
+        <li>
+          <a href={site.social.instagram} target="_blank" rel="noopener" aria-label="Nightbloom on Instagram">
+            <img src={instagram.src} width="20" height="20" alt="" loading="lazy" />
+          </a>
+        </li>
+        <li>
+          <a href={site.social.tiktok} target="_blank" rel="noopener" aria-label="Nightbloom on TikTok">
+            <img src={tiktok.src} width="20" height="20" alt="" loading="lazy" />
+          </a>
+        </li>
+      </ul>
+      <ul class="footer__legal">
+        <li><a href="/privacy-policy/">Privacy Policy</a></li>
+        <li><a href="/terms-and-conditions/">Terms &amp; Conditions</a></li>
+        <li><a href="/support/">Support</a></li>
+      </ul>
+    </div>
+    <p class="footer__copy">© Copyright {year} All Rights Reserved</p>
+  </div>
+</footer>
+
+<style>
+  .footer {
+    background: #000;
+    padding: 40px clamp(16px, 2.1vw, 40px);
+    overflow: hidden;
+  }
+
+  .footer__top {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: clamp(32px, 10.9vw, 210px);
+    align-items: start;
+  }
+
+  .footer__heading {
+    margin-bottom: 14px;
+    color: var(--yellow-300);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.44px;
+  }
+
+  .footer__links {
+    display: grid;
+    gap: 15px;
+    min-width: 120px;
+    color: var(--yellow-100);
+    font-size: 12.5px;
+  }
+
+  .footer__contact {
+    display: grid;
+    gap: 12px;
+    color: var(--yellow-100);
+    font-size: 14px;
+    line-height: 22.4px;
+  }
+
+  .footer__contact li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .footer__links a:hover,
+  .footer__contact a:hover,
+  .footer__legal a:hover {
+    text-decoration: underline;
+  }
+
+  .footer__logo {
+    width: clamp(260px, 43vw, 826px);
+  }
+
+  .footer__bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    margin-top: 40px;
+    padding-top: 40px;
+    border-top: 1px solid rgba(255, 255, 255, 0.6);
+    color: var(--yellow-300);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .footer__meta {
+    display: flex;
+    align-items: flex-end;
+    gap: clamp(24px, 3.75vw, 72px);
+  }
+
+  .footer__social {
+    display: flex;
+    gap: 24px;
+  }
+
+  .footer__legal {
+    display: flex;
+    gap: 40px;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 900px) {
+    .footer {
+      padding: 0 16px 32px;
+    }
+
+    .footer__top {
+      grid-template-columns: 1fr;
+      gap: 32px;
+    }
+
+    .footer__logo {
+      order: -1;
+      width: 100%;
+      margin-top: 8px;
+    }
+
+    .footer__bottom,
+    .footer__meta {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .footer__legal {
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .footer__copy {
+      align-self: center;
+      margin-top: 16px;
+    }
+  }
+</style>

@@ -1,0 +1,23 @@
+---
+import Base from '../layouts/Base.astro';
+import TextPage from '../components/TextPage.astro';
+import { site, whatsappLink } from '../data/site';
+---
+
+<Base title="Support" description={`Contact ${site.name} for orders, sizes and delivery in Sri Lanka.`}>
+  <TextPage title="Support">
+    <p>We help you with orders, sizes and delivery. Send us a message and we reply during our opening hours.</p>
+    <h2>Contact</h2>
+    <p>
+      WhatsApp: <a href={whatsappLink('Hello Nightbloom, I have a question.')} target="_blank" rel="noopener"
+        >{site.phoneDisplay}</a
+      ><br />
+      Phone: <a href={`tel:${site.phoneE164}`}>{site.phoneDisplay}</a><br />
+      Email: <a href={`mailto:${site.email}`}>{site.email}</a>
+    </p>
+    <h2>Opening hours</h2>
+    <p>{site.hours}</p>
+    <h2>Location</h2>
+    <p>{site.address}</p>
+  </TextPage>
+</Base>

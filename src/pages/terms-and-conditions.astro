@@ -1,0 +1,15 @@
+---
+import Base from '../layouts/Base.astro';
+import TextPage from '../components/TextPage.astro';
+import { site } from '../data/site';
+// PLACEHOLDER: replace with the real terms, then remove `noindex`.
+---
+
+<Base title="Terms & Conditions" noindex>
+  <TextPage title="Terms & Conditions">
+    <p>
+      This page is in preparation. For questions about orders, delivery and returns, write to
+      <a href={`mailto:${site.email}`}>{site.email}</a>.
+    </p>
+  </TextPage>
+</Base>

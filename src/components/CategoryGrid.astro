@@ -1,0 +1,172 @@
+---
+import { Image } from 'astro:assets';
+import { favoriteCategories } from '../data/categories';
+
+interface Props {
+  small?: boolean;
+}
+const { small = false } = Astro.props;
+---
+
+<section class="section favorites">
+  <div class="container">
+    <div class="section-head">
+      <h2 class:list={['section-title', { 'section-title--sm': small }]}>All Your Favorites</h2>
+    </div>
+
+    <ul class="tiles">
+      {
+        favoriteCategories.map(
+          (category) =>
+            category.image && (
+              <li>
+                <a class="tile" href={`/category/${category.slug}/`}>
+                  <Image
+                    src={category.image}
+                    alt=""
+                    widths={[300, 420, 640, 840]}
+                    sizes="(max-width: 760px) 74vw, (max-width: 1100px) 50vw, 22vw"
+                    loading="lazy"
+                  />
+                  <span class="tile__label">{category.name}</span>
+                  <span class="tile__cta btn btn--white" aria-hidden="true">
+                    View all
+                  </span>
+                </a>
+              </li>
+            ),
+        )
+      }
+    </ul>
+
+    <a class="btn btn--block favorites__all" href="/products/">View all styles</a>
+  </div>
+</section>
+
+<style>
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .tile {
+    position: relative;
+    display: block;
+    aspect-ratio: 420 / 494;
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  .tile :global(img) {
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center top;
+    transition: transform 0.5s ease;
+  }
+
+  .tile::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgba(0, 0, 0, 0.5);
+    transition: background-color 0.3s;
+  }
+
+  .tile__label {
+    position: absolute;
+    inset: auto 8px 34px;
+    font-family: var(--font-display);
+    font-size: clamp(22px, 1.77vw, 34px);
+    line-height: 1;
+    letter-spacing: -0.4px;
+    text-align: center;
+    text-shadow: 0 5px 60px #000;
+    transition: bottom 0.3s;
+  }
+
+  .tile__cta {
+    position: absolute;
+    left: 50%;
+    bottom: 34px;
+    translate: -50% 0;
+    white-space: nowrap;
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+
+  .favorites__all {
+    display: none;
+  }
+
+  @media (hover: hover) and (min-width: 761px) {
+    .tile:hover::before,
+    .tile:focus-visible::before {
+      background: rgba(0, 0, 0, 0.7);
+    }
+
+    .tile:hover :global(img) {
+      transform: scale(1.04);
+    }
+
+    .tile:hover .tile__label,
+    .tile:focus-visible .tile__label {
+      bottom: 50%;
+    }
+
+    .tile:hover .tile__cta,
+    .tile:focus-visible .tile__cta {
+      opacity: 1;
+    }
+  }
+
+  @media (max-width: 1100px) and (min-width: 761px) {
+    .tiles {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 760px) {
+    .tiles {
+      grid-template-columns: none;
+      grid-auto-flow: column;
+      grid-auto-columns: 74%;
+      gap: 12px;
+      margin-inline: calc(-1 * var(--gutter));
+      padding-inline: var(--gutter);
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-padding-inline: var(--gutter);
+      scrollbar-width: none;
+    }
+
+    .tiles::-webkit-scrollbar {
+      display: none;
+    }
+
+    .tiles li {
+      scroll-snap-align: start;
+    }
+
+    .tile {
+      aspect-ratio: 298 / 390;
+    }
+
+    .tile__label {
+      bottom: 24px;
+    }
+
+    .tile__cta {
+      display: none;
+    }
+
+    .favorites__all {
+      display: flex;
+      margin-top: 20px;
+    }
+  }
+</style>

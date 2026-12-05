@@ -1,0 +1,25 @@
+---
+import Base from '../../layouts/Base.astro';
+import Listing from '../../components/Listing.astro';
+import { products } from '../../data/products';
+import { site } from '../../data/site';
+
+const intro =
+  'The full Nightbloom catalog: lace bodysuits, teddies, bras, sleepwear and more. Select a style to see sizes and colours, then order on WhatsApp.';
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'ItemList',
+  name: 'All Nightbloom styles',
+  itemListElement: products.map((product, index) => ({
+    '@type': 'ListItem',
+    position: index + 1,
+    url: new URL(`/products/${product.slug}/`, site.url).href,
+    name: product.name,
+  })),
+};
+---
+
+<Base title="All Styles" description={intro} image={products[0]?.images[0].src} jsonLd={jsonLd}>
+  <Listing title="All Styles" intro={intro} products={products} breadcrumb="All styles" />
+</Base>

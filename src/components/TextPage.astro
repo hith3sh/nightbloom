@@ -1,0 +1,45 @@
+---
+interface Props {
+  title: string;
+}
+const { title } = Astro.props;
+---
+
+<div class="text-page">
+  <div class="container">
+    <h1 class="section-title">{title}</h1>
+    <div class="text-page__body">
+      <slot />
+    </div>
+  </div>
+</div>
+
+<style>
+  .text-page {
+    min-height: 60vh;
+    padding-block: clamp(32px, 4.2vw, 80px);
+  }
+
+  .text-page__body {
+    display: grid;
+    gap: 16px;
+    max-width: 720px;
+    margin-top: 24px;
+    color: var(--yellow-100);
+    font-size: 15px;
+    font-weight: 300;
+    line-height: 1.6;
+  }
+
+  .text-page__body :global(a) {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .text-page__body :global(h2) {
+    margin-top: 16px;
+    color: #fff;
+    font-size: 16px;
+    font-weight: 700;
+  }
+</style>

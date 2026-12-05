@@ -1,0 +1,539 @@
+---
+import { Image, getImage } from 'astro:assets';
+import Base from '../layouts/Base.astro';
+import ProductRail from '../components/ProductRail.astro';
+import CategoryGrid from '../components/CategoryGrid.astro';
+import Marquee from '../components/Marquee.astro';
+import heroImage from '../assets/img/hero.png';
+import loungeImage from '../assets/img/banner-lounge.png';
+import bestsellerImage from '../assets/img/banner-bestseller.png';
+import bridalImage from '../assets/img/bridal.png';
+import giftCardsImage from '../assets/img/gift-cards.png';
+import outletImage from '../assets/img/outlet.png';
+import logoVertical from '../assets/icons/logo-vertical-src.svg';
+import giftWrapIcon from '../assets/icons/gift-wrap.svg';
+import deliveryIcon from '../assets/icons/delivery.svg';
+import returnsIcon from '../assets/icons/returns-b.svg';
+import { newReleases } from '../data/products';
+import { site } from '../data/site';
+
+const heroPreload = await getImage({ src: heroImage, width: 1920, format: 'webp' });
+
+const promos = [
+  {
+    title: 'Gift Cards',
+    text: 'The Pleasure Is All Yours To Give',
+    cta: 'Shop Gift Cards',
+    href: '/category/gifting/',
+    image: giftCardsImage,
+  },
+  {
+    title: 'Outlet',
+    text: 'Extra 30% Off With Code BF30',
+    cta: 'Shop Now',
+    href: '/category/sale/',
+    image: outletImage,
+  },
+];
+
+const services = [
+  {
+    icon: giftWrapIcon,
+    title: 'Complimentary gift wrapping',
+    text: 'All orders are lovingly packaged in our signature pink branded box.',
+  },
+  {
+    icon: deliveryIcon,
+    title: 'Worldwide delivery',
+    text: 'Worldwide delivery available, express delivery available to selected regions only.',
+  },
+  {
+    icon: returnsIcon,
+    title: 'Easy online returns',
+    text: 'Easy returns on full-price items. Products can be exchanged for an alternative size.',
+  },
+];
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: site.name,
+    url: site.url,
+    logo: new URL('/favicon.svg', site.url).href,
+    email: site.email,
+    telephone: site.phoneE164,
+    address: { '@type': 'PostalAddress', addressLocality: 'Malabe', addressCountry: 'LK' },
+    sameAs: Object.values(site.social),
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: site.name,
+    url: site.url,
+  },
+];
+---
+
+<Base overlayHeader jsonLd={jsonLd}>
+  <link slot="head" rel="preload" as="image" href={heroPreload.src} fetchpriority="high" media="(min-width: 1200px)" />
+
+  <section class="hero">
+    <Image
+      class="hero__image"
+      src={heroImage}
+      alt="Model wearing a white embroidered Nightbloom bra"
+      widths={[640, 960, 1280, 1920]}
+      sizes="100vw"
+      loading="eager"
+      fetchpriority="high"
+    />
+    <h1 class="hero__title">
+      <span class="hero__kicker">A New Era Of</span>
+      <span class="hero__main">Elegance AWAITS</span>
+    </h1>
+  </section>
+
+  <ProductRail title="NEW RELEASE" products={newReleases} viewAllHref="/category/new-release/" />
+
+  <section class="split" aria-label="Featured edits">
+    <a class="split__item" href="/category/pajamas-sleepwear/">
+      <Image
+        src={loungeImage}
+        alt="Red satin sleepwear"
+        widths={[480, 720, 960, 1280]}
+        sizes="(max-width: 760px) 100vw, 50vw"
+        loading="lazy"
+      />
+      <div class="split__content">
+        <h2 class="split__title">Lounge In Luxury</h2>
+        <span class="btn btn--black">Discover Now</span>
+      </div>
+    </a>
+    <a class="split__item" href="/products/">
+      <Image
+        src={bestsellerImage}
+        alt="Pink satin robe on a bed"
+        widths={[480, 720, 960, 1280]}
+        sizes="(max-width: 760px) 100vw, 50vw"
+        loading="lazy"
+      />
+      <div class="split__content">
+        <h2 class="split__title">The Bestseller Edit</h2>
+        <span class="btn btn--black">Discover Now</span>
+      </div>
+    </a>
+  </section>
+
+  <Marquee text={site.marquee} />
+
+  <CategoryGrid />
+
+  <section class="bridal">
+    <Image
+      class="bridal__image"
+      src={bridalImage}
+      alt="Bride in white lace bridal lingerie holding a bouquet"
+      widths={[480, 800, 1280, 1920]}
+      sizes="(max-width: 900px) 100vw, 67vw"
+      loading="lazy"
+    />
+    <div class="bridal__content">
+      <div class="bridal__text">
+        <h2 class="bridal__title">New Beginnings</h2>
+        <p>
+          The dress gets all the attention, but the pieces you put on first set the tone for everything that follows.
+          Discover our bridal lingerie sets, crafted from silky satin, sheer mesh and intricate lace. Luxury bridal
+          underwear designed to be worn well beyond one special day.
+        </p>
+        <a class="bridal__link" href="/category/lingerie/">Discover Bridal Edit</a>
+      </div>
+      <img class="bridal__logo" src={logoVertical.src} width="853" height="187" alt="" loading="lazy" />
+    </div>
+  </section>
+
+  <section class="promos" aria-label="Offers">
+    {
+      promos.map((promo) => (
+        <a class="promo" href={promo.href}>
+          <Image
+            src={promo.image}
+            alt=""
+            widths={[480, 800, 1154]}
+            sizes="(max-width: 760px) 100vw, 50vw"
+            loading="lazy"
+          />
+          <div class="promo__content">
+            <h2 class="promo__title">{promo.title}</h2>
+            <p class="promo__text">{promo.text}</p>
+            <span class="promo__cta">{promo.cta}</span>
+          </div>
+        </a>
+      ))
+    }
+  </section>
+
+  <section class="services" aria-label="Our service">
+    <ul>
+      {
+        services.map((service) => (
+          <li>
+            <img src={service.icon.src} width={service.icon.width} height={service.icon.height} alt="" loading="lazy" />
+            <h3>{service.title}</h3>
+            <p>{service.text}</p>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+</Base>
+
+<style>
+  /* Hero */
+  .hero {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: clamp(560px, 58vw, 1113px);
+    overflow: hidden;
+    background: #1a1512;
+  }
+
+  .hero__image {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 30%;
+  }
+
+  .hero__title {
+    position: relative;
+    margin-top: clamp(80px, 6.7vw, 128px);
+    padding-inline: 16px;
+    font-weight: 400;
+    text-align: center;
+  }
+
+  .hero__kicker,
+  .hero__main {
+    display: block;
+    line-height: 1.32;
+  }
+
+  .hero__kicker {
+    font-size: clamp(28px, 3.33vw, 64px);
+    text-transform: uppercase;
+  }
+
+  .hero__main {
+    font-family: var(--font-display);
+    font-size: clamp(42px, 5vw, 96px);
+  }
+
+  /* Two featured banners */
+  .split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .split__item {
+    position: relative;
+    display: block;
+    height: clamp(420px, 55.5vw, 1065px);
+    overflow: hidden;
+  }
+
+  .split__item :global(img) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 0.6s ease;
+  }
+
+  .split__item:hover :global(img) {
+    transform: scale(1.03);
+  }
+
+  .split__content {
+    position: absolute;
+    left: 20px;
+    bottom: 33px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 24px;
+  }
+
+  .split__title {
+    font-family: var(--font-display);
+    font-size: 34px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: -0.4px;
+  }
+
+  .split__item:hover .btn {
+    background: #fff;
+    color: #000;
+  }
+
+  /* Bridal */
+  .bridal {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    background: var(--bg);
+  }
+
+  .bridal__image {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: 1280 / 853;
+    object-fit: cover;
+  }
+
+  .bridal__content {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: 20px clamp(24px, 6.25vw, 120px);
+    overflow: hidden;
+    color: var(--yellow-200);
+  }
+
+  .bridal__text {
+    position: relative;
+    z-index: 1;
+    max-width: 400px;
+    display: grid;
+    gap: 16px;
+    font-weight: 300;
+    font-size: 14px;
+    line-height: 21px;
+    letter-spacing: 0.096px;
+  }
+
+  .bridal__title {
+    padding-bottom: 16px;
+    font-family: var(--font-display);
+    font-size: 34px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: -0.4px;
+  }
+
+  .bridal__link {
+    justify-self: start;
+    padding-bottom: 2px;
+    border-bottom: 1px solid currentColor;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 14.88px;
+  }
+
+  /* The logo runs bottom-to-top along the right edge, as long as the section is high. */
+  @media (min-width: 901px) {
+    .bridal__content {
+      container-type: size;
+    }
+  }
+
+  .bridal__logo {
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    width: 100cqh;
+    max-width: none;
+    height: auto;
+    rotate: -90deg;
+    translate: calc(-50% - 10.96cqh) -50%;
+  }
+
+  /* Gift cards and outlet */
+  .promos {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    padding: 12px 4px;
+  }
+
+  .promo {
+    position: relative;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 944.5 / 531.28;
+    overflow: hidden;
+    isolation: isolate;
+    text-align: center;
+  }
+
+  .promo :global(img) {
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .promo::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: rgba(0, 0, 0, 0.2);
+  }
+
+  .promo__content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    padding: 10px;
+    margin-top: 6%;
+  }
+
+  .promo__title {
+    font-family: var(--font-display);
+    font-size: clamp(36px, 2.7vw, 52px);
+    font-weight: 400;
+    line-height: 1;
+  }
+
+  .promo__text {
+    font-size: clamp(18px, 1.33vw, 25.6px);
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .promo__cta {
+    padding: 13.5px 14px;
+    border: 1px solid #fff;
+    background: #fff;
+    color: #000;
+    font-family: var(--font-display);
+    font-size: 12.6px;
+    line-height: 1;
+    transition: background-color 0.2s, color 0.2s;
+  }
+
+  .promo:hover .promo__cta {
+    background: #000;
+    color: #fff;
+  }
+
+  /* Service row */
+  .services {
+    padding: 56px clamp(16px, 6.9vw, 132.5px);
+    background: var(--yellow-200);
+    color: #000;
+  }
+
+  .services ul {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+
+  .services li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 13px;
+    padding-inline: clamp(0px, 2.5vw, 48px);
+    font-family: var(--font-accent);
+    font-style: italic;
+    font-size: 12.6px;
+    text-align: center;
+  }
+
+  .services h3 {
+    margin-top: 5px;
+    font-size: inherit;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .services p {
+    font-weight: 500;
+    line-height: 20.22px;
+  }
+
+  @media (max-width: 900px) {
+    .bridal {
+      grid-template-columns: 1fr;
+    }
+
+    .bridal__content {
+      padding: 32px 16px 24px;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 24px;
+    }
+
+    .bridal__text {
+      max-width: none;
+    }
+
+    .bridal__logo {
+      position: static;
+      width: 100%;
+      height: auto;
+      rotate: none;
+      translate: none;
+    }
+  }
+
+  @media (max-width: 760px) {
+    .hero {
+      height: min(621px, 85svh);
+    }
+
+    .hero__image {
+      object-position: 38% 30%;
+    }
+
+    .hero__title {
+      margin-top: 55%;
+    }
+
+    .split {
+      grid-template-columns: 1fr;
+    }
+
+    .split__item {
+      height: 115vw;
+    }
+
+    .split__content {
+      left: 16px;
+      right: 16px;
+    }
+
+    .promos {
+      grid-template-columns: 1fr;
+      gap: 0;
+      padding: 0;
+    }
+
+    .promo {
+      aspect-ratio: 402 / 531;
+    }
+
+    .promo__text {
+      max-width: 260px;
+      font-size: 22px;
+      line-height: 1.05;
+    }
+
+    .services {
+      padding: 32px 24px;
+    }
+
+    .services ul {
+      grid-template-columns: 1fr;
+      gap: 32px;
+    }
+  }
+</style>

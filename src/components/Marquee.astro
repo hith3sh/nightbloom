@@ -1,0 +1,103 @@
+---
+interface Props {
+  text: string;
+}
+const { text } = Astro.props;
+const items = Array.from({ length: 12 });
+---
+
+<div class="marquee" aria-hidden="true">
+  <div class="marquee__track">
+    {
+      [0, 1].map(() => (
+        <ul class="marquee__group">
+          {items.map(() => (
+            <li>
+              <span class="star" />
+              {text}
+            </li>
+          ))}
+        </ul>
+      ))
+    }
+  </div>
+</div>
+
+<style>
+  .marquee {
+    height: 63px;
+    overflow: hidden;
+    background: var(--yellow-400);
+    color: var(--red-300);
+  }
+
+  .marquee__track {
+    display: flex;
+    width: max-content;
+    height: 100%;
+    animation: marquee 40s linear infinite;
+  }
+
+  .marquee__group {
+    display: flex;
+    align-items: center;
+    flex: none;
+  }
+
+  .marquee li {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding-right: 19px;
+    font-family: var(--font-marquee);
+    font-size: 32px;
+    line-height: 1;
+    text-transform: none;
+    white-space: nowrap;
+  }
+
+  /* Eight-point star made of four crossed bars, as in the design. */
+  .star {
+    position: relative;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    background:
+      linear-gradient(var(--red-400), var(--red-400)) center / 4.85px 100% no-repeat,
+      linear-gradient(var(--red-400), var(--red-400)) center / 100% 4.85px no-repeat;
+  }
+
+  .star::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    rotate: 45deg;
+    background: inherit;
+  }
+
+  @keyframes marquee {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+
+  @media (max-width: 760px) {
+    .marquee {
+      height: 44px;
+    }
+
+    .marquee li {
+      gap: 12px;
+      padding-right: 12px;
+      font-size: 20px;
+    }
+
+    .star {
+      width: 18px;
+      height: 18px;
+      background:
+        linear-gradient(var(--red-400), var(--red-400)) center / 3px 100% no-repeat,
+        linear-gradient(var(--red-400), var(--red-400)) center / 100% 3px no-repeat;
+    }
+  }
+</style>

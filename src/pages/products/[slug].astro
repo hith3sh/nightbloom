@@ -1,0 +1,478 @@
+---
+import { Image, getImage } from 'astro:assets';
+import Base from '../../layouts/Base.astro';
+import ProductCard from '../../components/ProductCard.astro';
+import ProductRail from '../../components/ProductRail.astro';
+import CategoryGrid from '../../components/CategoryGrid.astro';
+import SizeGuide from '../../components/SizeGuide.astro';
+import { products, getProduct, type Product } from '../../data/products';
+import { getCategory } from '../../data/categories';
+import { site, formatPrice, whatsappLink } from '../../data/site';
+
+export function getStaticPaths() {
+  return products.map((product) => ({ params: { slug: product.slug }, props: { product } }));
+}
+
+interface Props {
+  product: Product;
+}
+const { product } = Astro.props;
+
+const price = formatPrice(product.price);
+const pageUrl = new URL(`/products/${product.slug}/`, site.url).href;
+const description = product.description.join(' ');
+const category = getCategory(product.categories[0]);
+const look = (product.completeTheLook ?? []).map(getProduct).filter((p): p is Product => Boolean(p));
+const related = products.filter((p) => p.slug !== product.slug).slice(0, 8);
+const firstAvailable = product.sizes.find((size) => size.available);
+const orderMessage = `Hello Nightbloom, I want to order: ${product.name} (${site.currency} ${price.whole}.${price.cents}). ${pageUrl}`;
+
+const schemaImages = await Promise.all(
+  product.images.map(async (image) => {
+    const out = await getImage({ src: image.src, width: 1200, format: 'jpg' });
+    return new URL(out.src, site.url).href;
+  }),
+);
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: product.name,
+    description,
+    image: schemaImages,
+    sku: product.slug,
+    brand: { '@type': 'Brand', name: site.name },
+    color: product.colours.map((c) => c.name).join(', '),
+    size: product.sizes.filter((s) => s.available).map((s) => s.label),
+    offers: {
+      '@type': 'Offer',
+      url: pageUrl,
+      price: product.price.toFixed(2),
+      priceCurrency: site.currency,
+      availability: firstAvailable ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+      itemCondition: 'https://schema.org/NewCondition',
+      seller: { '@type': 'Organization', name: site.name },
+    },
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: site.url + '/' },
+      ...(category
+        ? [
+            {
+              '@type': 'ListItem',
+              position: 2,
+              name: category.name,
+              item: new URL(`/category/${category.slug}/`, site.url).href,
+            },
+          ]
+        : []),
+      { '@type': 'ListItem', position: category ? 3 : 2, name: product.name, item: pageUrl },
+    ],
+  },
+];
+---
+
+<Base
+  title={product.name}
+  description={description.slice(0, 158)}
+  image={product.images[0].src}
+  ogType="product"
+  jsonLd={jsonLd}
+>
+  <div class="pdp">
+    <div class="container">
+      <nav class="breadcrumb" aria-label="Breadcrumb">
+        <ol>
+          <li><a href="/">Home</a></li>
+          {
+            category && (
+              <li>
+                <a href={`/category/${category.slug}/`}>{category.name}</a>
+              </li>
+            )
+          }
+          <li aria-current="page">{product.name}</li>
+        </ol>
+      </nav>
+
+      <div class="pdp__main">
+        <ul class="gallery" aria-label="Product photos">
+          {
+            product.images.map((image, index) => (
+              <li>
+                <Image
+                  src={image.src}
+                  alt={image.alt}
+                  widths={[400, 600, 800, 1000]}
+                  sizes="(max-width: 900px) 86vw, 25vw"
+                  loading={index === 0 ? 'eager' : 'lazy'}
+                  fetchpriority={index === 0 ? 'high' : 'auto'}
+                />
+              </li>
+            ))
+          }
+        </ul>
+
+        <section class="info" data-product data-name={product.name} data-url={pageUrl} data-whatsapp={site.whatsapp}>
+          <h1 class="info__title">{product.name}</h1>
+          <p class="info__price">Rs {price.whole}.{price.cents} {site.currency}</p>
+
+          <div class="info__block">
+            <h2 class="label">Description</h2>
+            <div class="info__description">
+              {product.description.map((paragraph) => <p>{paragraph}</p>)}
+            </div>
+          </div>
+
+          <div class="info__block option" role="radiogroup" aria-labelledby="colour-label">
+            <p class="label" id="colour-label">
+              Colour <span class="option__value" data-colour-value>{product.colours[0].name}</span>
+            </p>
+            <div class="swatches">
+              {
+                product.colours.map((colour, index) => (
+                  <label class="swatch">
+                    <input type="radio" name="colour" value={colour.name} checked={index === 0} class="sr-only" />
+                    <span style={`background:${colour.hex}`} />
+                    <span class="sr-only">{colour.name}</span>
+                  </label>
+                ))
+              }
+            </div>
+          </div>
+
+          <div class="info__block option" role="radiogroup" aria-labelledby="size-label">
+            <p class="label" id="size-label">
+              Size <span class="option__value option__value--light" data-size-value>Please select</span>
+            </p>
+            <button type="button" class="size-chart-link" data-size-guide-open>Size Chart</button>
+            <div class="sizes">
+              {
+                product.sizes.map((size) => (
+                  <label class:list={['size', { 'size--unavailable': !size.available }]}>
+                    <input type="radio" name="size" value={size.label} disabled={!size.available} class="sr-only" />
+                    <span>{size.label}</span>
+                    {!size.available && <span class="sr-only"> (not available)</span>}
+                  </label>
+                ))
+              }
+            </div>
+          </div>
+
+          <div class="actions">
+            <a class="action action--primary" href={whatsappLink(orderMessage)} target="_blank" rel="noopener" data-order>
+              Order on WhatsApp
+            </a>
+            <a class="action" href={`tel:${site.phoneE164}`}>Call to order</a>
+          </div>
+
+          {
+            look.length > 0 && (
+              <div class="look">
+                <h2 class="look__title">Complete the look</h2>
+                <div class="look__grid">
+                  {look.map((item) => <ProductCard product={item} compact sizes="(max-width: 900px) 45vw, 16vw" />)}
+                </div>
+              </div>
+            )
+          }
+        </section>
+      </div>
+    </div>
+
+    <ProductRail title="You May Also Like" products={related} small />
+    <CategoryGrid small />
+  </div>
+
+  <SizeGuide />
+</Base>
+
+<script>
+  const root = document.querySelector<HTMLElement>('[data-product]');
+  if (root) {
+    const order = root.querySelector<HTMLAnchorElement>('[data-order]');
+    const colourValue = root.querySelector('[data-colour-value]');
+    const sizeValue = root.querySelector('[data-size-value]');
+
+    const update = () => {
+      const colour = root.querySelector<HTMLInputElement>('input[name="colour"]:checked')?.value;
+      const size = root.querySelector<HTMLInputElement>('input[name="size"]:checked')?.value;
+      if (colourValue && colour) colourValue.textContent = colour;
+      if (sizeValue) sizeValue.textContent = size ?? 'Please select';
+      if (order) {
+        const details = [colour && `Colour: ${colour}`, size && `Size: ${size}`].filter(Boolean).join(', ');
+        const text = `Hello Nightbloom, I want to order: ${root.dataset.name}${details ? ` (${details})` : ''}. ${root.dataset.url}`;
+        order.href = `https://wa.me/${root.dataset.whatsapp}?text=${encodeURIComponent(text)}`;
+      }
+    };
+
+    root.addEventListener('change', update);
+    update();
+  }
+</script>
+
+<style>
+  .pdp {
+    padding-top: clamp(20px, 2.2vw, 42px);
+    padding-bottom: clamp(32px, 4.2vw, 80px);
+    background: var(--bg);
+  }
+
+  .breadcrumb {
+    margin-bottom: 20px;
+    color: #9a9a9a;
+    font-size: 12px;
+  }
+
+  .breadcrumb ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .breadcrumb li:not(:last-child)::after {
+    content: '/';
+    margin-left: 6px;
+  }
+
+  .breadcrumb a:hover {
+    color: #fff;
+  }
+
+  .pdp__main {
+    display: grid;
+    grid-template-columns: minmax(0, 944fr) minmax(0, 592fr);
+    gap: clamp(24px, 7.5vw, 144px);
+    align-items: start;
+    margin-bottom: clamp(16px, 1.6vw, 30px);
+  }
+
+  .gallery {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .gallery li {
+    aspect-ratio: 472 / 563;
+    overflow: hidden;
+    background: var(--surface);
+  }
+
+  .gallery :global(img) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center top;
+  }
+
+  .info {
+    position: sticky;
+    top: 24px;
+  }
+
+  .info__title {
+    font-size: 16px;
+    font-weight: 400;
+    line-height: 20px;
+  }
+
+  .info__price {
+    margin-top: 20px;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 22.56px;
+  }
+
+  .info__block {
+    margin-top: 25px;
+  }
+
+  .label {
+    font-family: Arial, var(--font-body);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 18.38px;
+  }
+
+  .info__description {
+    display: grid;
+    gap: 12px;
+    margin-top: 12px;
+    color: var(--yellow-100);
+    font-weight: 300;
+  }
+
+  .option {
+    position: relative;
+  }
+
+  .option__value {
+    margin-left: 8px;
+    color: #8a8b90;
+    font-weight: 400;
+  }
+
+  .option__value--light {
+    color: #fff;
+  }
+
+  .swatches,
+  .sizes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 16px;
+  }
+
+  .swatch {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border: 1px solid transparent;
+    border-radius: 50%;
+    cursor: pointer;
+  }
+
+  .swatch span:not(.sr-only) {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+  }
+
+  .swatch:has(input:checked) {
+    border-color: #fff;
+  }
+
+  .swatch:has(input:focus-visible),
+  .size:has(input:focus-visible) {
+    outline: 2px solid var(--yellow-300);
+    outline-offset: 2px;
+  }
+
+  .size-chart-link {
+    position: absolute;
+    right: 0;
+    top: 0;
+    font-family: Arial, var(--font-body);
+    font-size: 13px;
+    line-height: 18.38px;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .size {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid #d9d9d9;
+    border-radius: 50%;
+    font-family: Arial, var(--font-body);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background-color 0.2s, color 0.2s;
+  }
+
+  .size:has(input:checked) {
+    background: #fff;
+    color: #000;
+  }
+
+  .size--unavailable {
+    cursor: not-allowed;
+    overflow: hidden;
+  }
+
+  /* Diagonal line through a size that is not available. */
+  .size--unavailable::after {
+    content: '';
+    position: absolute;
+    width: 141%;
+    height: 1px;
+    background: #d9d9d9;
+    rotate: -50deg;
+  }
+
+  .actions {
+    display: grid;
+    gap: 8px;
+    margin-top: 32px;
+  }
+
+  .action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 24px;
+    border: 0.5px solid #fff;
+    font-size: 14px;
+    font-weight: 700;
+    text-transform: uppercase;
+    transition: background-color 0.2s, color 0.2s;
+  }
+
+  .action:hover {
+    background: #fff;
+    color: #000;
+  }
+
+  .action--primary {
+    background: var(--red-300);
+  }
+
+  .look {
+    margin-top: 40px;
+  }
+
+  .look__title {
+    padding-bottom: 16px;
+    border-bottom: 1px solid #ddd;
+    font-size: 16px;
+    font-weight: 400;
+    text-transform: capitalize;
+  }
+
+  .look__grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 16px;
+  }
+
+  @media (max-width: 900px) {
+    .pdp__main {
+      grid-template-columns: 1fr;
+    }
+
+    .gallery {
+      grid-template-columns: none;
+      grid-auto-flow: column;
+      grid-auto-columns: 86%;
+      gap: 8px;
+      margin-inline: calc(-1 * var(--gutter));
+      padding-inline: var(--gutter);
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-padding-inline: var(--gutter);
+      scrollbar-width: none;
+    }
+
+    .gallery::-webkit-scrollbar {
+      display: none;
+    }
+
+    .gallery li {
+      scroll-snap-align: start;
+    }
+
+    .info {
+      position: static;
+    }
+  }
+</style>

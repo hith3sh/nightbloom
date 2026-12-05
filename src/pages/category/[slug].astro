@@ -1,0 +1,51 @@
+---
+import Base from '../../layouts/Base.astro';
+import Listing from '../../components/Listing.astro';
+import { categories, type Category } from '../../data/categories';
+import { productsInCategory } from '../../data/products';
+import { site } from '../../data/site';
+
+export function getStaticPaths() {
+  return categories.map((category) => ({ params: { slug: category.slug }, props: { category } }));
+}
+
+interface Props {
+  category: Category;
+}
+const { category } = Astro.props;
+const items = productsInCategory(category.slug);
+const pageUrl = new URL(`/category/${category.slug}/`, site.url).href;
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: site.url + '/' },
+      { '@type': 'ListItem', position: 2, name: category.name, item: pageUrl },
+    ],
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'ItemList',
+    name: category.name,
+    itemListElement: items.map((product, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      url: new URL(`/products/${product.slug}/`, site.url).href,
+      name: product.name,
+    })),
+  },
+];
+// A category without products is not sent to search engines.
+---
+
+<Base
+  title={category.seoTitle}
+  description={category.description}
+  image={category.image ?? items[0]?.images[0].src}
+  noindex={items.length === 0}
+  jsonLd={items.length > 0 ? jsonLd : undefined}
+>
+  <Listing title={category.name} intro={category.description} products={items} breadcrumb={category.name} />
+</Base>

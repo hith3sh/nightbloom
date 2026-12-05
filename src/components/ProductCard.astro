@@ -1,0 +1,139 @@
+---
+import { Image } from 'astro:assets';
+import lips from '../assets/icons/lips.svg';
+import type { Product } from '../data/products';
+import { formatPrice, site } from '../data/site';
+
+interface Props {
+  product: Product;
+  /** Smaller card without badges, used in "Complete the look". */
+  compact?: boolean;
+  /** Heading level for the product name. */
+  heading?: 'h2' | 'h3';
+  sizes?: string;
+}
+
+const {
+  product,
+  compact = false,
+  heading: Heading = 'h3',
+  sizes = '(max-width: 760px) 72vw, (max-width: 1100px) 31vw, 21vw',
+} = Astro.props;
+const href = `/products/${product.slug}/`;
+const price = formatPrice(product.price);
+const image = product.images[0];
+---
+
+<article class:list={['card', { 'card--compact': compact }]}>
+  <a class="card__media" href={href} tabindex="-1" aria-hidden="true">
+    <Image src={image.src} alt={image.alt} widths={[300, 420, 600, 800]} sizes={sizes} loading="lazy" />
+  </a>
+  <div class="card__body">
+    <Heading class="card__title">
+      <a href={href}>{product.name}</a>
+    </Heading>
+    {
+      !compact && product.badges && (
+        <ul class="card__badges">
+          {product.badges.map((badge) => (
+            <li>
+              {badge === 'Trending' && <img src={lips.src} width="14" height="14" alt="" loading="lazy" />}
+              {badge}
+            </li>
+          ))}
+        </ul>
+      )
+    }
+    <p class="card__price">
+      {site.currency} <strong>{price.whole}</strong>.{price.cents}
+    </p>
+  </div>
+</article>
+
+<style>
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .card__media {
+    display: block;
+    aspect-ratio: 397 / 476;
+    overflow: hidden;
+    background: var(--surface);
+  }
+
+  .card--compact .card__media {
+    aspect-ratio: 292 / 339;
+  }
+
+  .card__media :global(img) {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center top;
+    transition: transform 0.5s ease;
+  }
+
+  .card:hover .card__media :global(img) {
+    transform: scale(1.04);
+  }
+
+  .card__body {
+    position: relative;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 16px;
+    background: var(--surface);
+  }
+
+  .card__title {
+    padding-right: 12px;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 16.9px;
+    letter-spacing: 0.6px;
+  }
+
+  /* The whole card is one link target. */
+  .card__title a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+  }
+
+  .card__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .card__badges li {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px;
+    border-radius: 4px;
+    background: var(--chip);
+    font-size: 14px;
+    line-height: 1.15;
+    letter-spacing: 1px;
+    white-space: nowrap;
+  }
+
+  .card__price {
+    margin-top: 12px;
+    font-size: 14px;
+    line-height: 16.9px;
+    letter-spacing: 0.6px;
+  }
+
+  @media (max-width: 760px) {
+    .card__badges li {
+      font-size: 12px;
+    }
+  }
+</style>
