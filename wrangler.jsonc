@@ -1,7 +1,13 @@
 {
   // Cloudflare Workers, static assets only. Deploy with: npm run deploy
   "name": "nightbloom",
+  "account_id": "f84d0405e6cdc8ab22db063431c25324",
   "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "nightbloom.lk", "custom_domain": true },
+    { "pattern": "www.nightbloom.lk", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./dist",
     "html_handling": "force-trailing-slash",
