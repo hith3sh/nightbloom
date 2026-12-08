@@ -33,7 +33,7 @@ if (Astro.request.method === 'POST') {
       facebook: url('facebook'), instagram: url('instagram'), tiktok: url('tiktok'),
     });
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(store.email)) errors.push('The contact email is not correct.');
-    if (store.whatsapp.length < 9) errors.push('Give the WhatsApp number with the country code, for example 94742540610.');
+    if (store.whatsapp.length < 9) errors.push('Give the WhatsApp number with the country code, for example 94787052185.');
     if (errors.length === 0) return (await save('store', store), done());
   }
   if (action === 'payments') {
