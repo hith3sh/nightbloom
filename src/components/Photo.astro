@@ -1,0 +1,29 @@
+---
+// A site photo (hero, banner) in several widths. The files are made by scripts/optimize-images.mjs.
+import photos from '../data/photos.json';
+
+interface Props {
+  name: keyof typeof photos;
+  alt: string;
+  sizes: string;
+  class?: string;
+  loading?: 'eager' | 'lazy';
+  fetchpriority?: 'high' | 'auto';
+}
+const { name, alt, sizes, class: className, loading = 'lazy', fetchpriority } = Astro.props;
+const photo = photos[name];
+const url = (width: number) => `/img/${name}-${width}.webp`;
+---
+
+<img
+  class={className}
+  src={url(photo.widths[photo.widths.length - 1])}
+  srcset={photo.widths.map((width) => `${url(width)} ${width}w`).join(', ')}
+  sizes={sizes}
+  width={photo.width}
+  height={photo.height}
+  alt={alt}
+  loading={loading}
+  fetchpriority={fetchpriority}
+  decoding="async"
+/>

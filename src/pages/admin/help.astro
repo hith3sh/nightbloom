@@ -1,0 +1,25 @@
+---
+import Admin from '../../layouts/Admin.astro';
+
+const guides = [
+  ['Add a product', 'Products → Add product. Give a name and a price, upload photos, and add one variant for each colour and size with its stock. Set the status to Active to show it on the storefront.'],
+  ['Record an order from WhatsApp', 'Orders → Create order. Select the items, fill in the customer and the address. The stock is reserved immediately.'],
+  ['Send an order', 'Open the order and select "Fulfill order". The items are removed from the stock on hand. For cash on delivery, select More actions → "Mark as paid" when the money arrives.'],
+  ['Cancel or return an order', 'An open order: More actions → Cancel order. A fulfilled order: "Create return", then More actions → "Mark as returned" when the items are back. The stock is corrected each time.'],
+  ['Correct the stock', 'Inventory: change the quantities in the table and select "Adjust stock". For many variants, export the list, change the "On hand" column and import the file.'],
+  ['Make a discount code', 'Promotions → Create promotion. A code is typed by the customer. An automatic promotion applies to each order that qualifies.'],
+  ['Change the home page', 'Website: select a section, change the text, select "Save draft". Use Preview to check it, then "Publish changes".'],
+  ['Give a colleague access', 'Settings → Team & access. Only an owner can add or remove people.'],
+];
+---
+
+<Admin title="Help & resources" section="help" crumbs={[{ label: 'Help & resources' }]} description="How to do the common tasks in the store admin.">
+  <div class="stack" style="max-width:736px">
+    {guides.map(([title, body]) => (
+      <section class="card card--pad">
+        <h2 class="card__title" style="margin-bottom:6px">{title}</h2>
+        <p>{body}</p>
+      </section>
+    ))}
+  </div>
+</Admin>

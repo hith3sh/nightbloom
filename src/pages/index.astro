@@ -1,56 +1,35 @@
 ---
-import { Image, getImage } from 'astro:assets';
+import Photo from '../components/Photo.astro';
 import Base from '../layouts/Base.astro';
 import ProductRail from '../components/ProductRail.astro';
 import CategoryGrid from '../components/CategoryGrid.astro';
 import Marquee from '../components/Marquee.astro';
-import heroImage from '../assets/img/hero.png';
-import loungeImage from '../assets/img/banner-lounge.png';
-import bestsellerImage from '../assets/img/banner-bestseller.png';
-import bridalImage from '../assets/img/bridal.png';
-import giftCardsImage from '../assets/img/gift-cards.png';
-import outletImage from '../assets/img/outlet.png';
-import logoVertical from '../assets/icons/logo-vertical-src.svg';
-import giftWrapIcon from '../assets/icons/gift-wrap.svg';
-import deliveryIcon from '../assets/icons/delivery.svg';
-import returnsIcon from '../assets/icons/returns-b.svg';
-import { newReleases } from '../data/products';
-import { site } from '../data/site';
+import Benefits from '../components/Benefits.astro';
+import LogoMark from '../components/LogoMark.astro';
+import logoVerticalBanner from '../assets/icons/logo-vertical-banner.svg';
+import logoVerticalBridal from '../assets/icons/logo-vertical-bridal.svg';
+import { newReleases } from '../lib/catalog';
 
-const heroPreload = await getImage({ src: heroImage, width: 1920, format: 'webp' });
+const site = Astro.locals.site;
+const { content } = site;
+const releases = await newReleases();
+
+
 
 const promos = [
   {
-    title: 'Gift Cards',
-    text: 'The Pleasure Is All Yours To Give',
-    cta: 'Shop Gift Cards',
-    href: '/category/gifting/',
-    image: giftCardsImage,
+    title: content.promo1.title,
+    text: content.promo1.text,
+    cta: content.promo1.button,
+    href: content.promo1.link,
+    image: 'promo-seasonal' as const,
   },
   {
-    title: 'Outlet',
-    text: 'Extra 30% Off With Code BF30',
-    cta: 'Shop Now',
-    href: '/category/sale/',
-    image: outletImage,
-  },
-];
-
-const services = [
-  {
-    icon: giftWrapIcon,
-    title: 'Complimentary gift wrapping',
-    text: 'All orders are lovingly packaged in our signature pink branded box.',
-  },
-  {
-    icon: deliveryIcon,
-    title: 'Worldwide delivery',
-    text: 'Worldwide delivery available, express delivery available to selected regions only.',
-  },
-  {
-    icon: returnsIcon,
-    title: 'Easy online returns',
-    text: 'Easy returns on full-price items. Products can be exchanged for an alternative size.',
+    title: content.promo2.title,
+    text: content.promo2.text,
+    cta: content.promo2.button,
+    href: content.promo2.link,
+    image: 'promo-outlet' as const,
   },
 ];
 
@@ -76,79 +55,117 @@ const jsonLd = [
 ---
 
 <Base overlayHeader jsonLd={jsonLd}>
-  <link slot="head" rel="preload" as="image" href={heroPreload.src} fetchpriority="high" media="(min-width: 1200px)" />
+  <link slot="head" rel="preload" as="image" href="/img/hero-1920.webp" fetchpriority="high" media="(min-width: 1200px)" />
 
   <section class="hero">
-    <Image
+    <Photo
+      name="hero"
       class="hero__image"
-      src={heroImage}
       alt="Model wearing a white embroidered Nightbloom bra"
-      widths={[640, 960, 1280, 1920]}
       sizes="100vw"
       loading="eager"
       fetchpriority="high"
     />
+    <video
+      class="bg-video"
+      muted
+      loop
+      playsinline
+      preload="none"
+      aria-hidden="true"
+      tabindex="-1"
+      data-bg-video
+      data-src-lg="/video/hero-1080.mp4"
+      data-src-sm="/video/hero-720.mp4"></video>
     <h1 class="hero__title">
-      <span class="hero__kicker">A New Era Of</span>
-      <span class="hero__main">Elegance AWAITS</span>
+      <span class="hero__kicker">{content.heroKicker}</span>
+      <span class="hero__main">{content.heroTitle}</span>
     </h1>
   </section>
 
-  <ProductRail title="NEW RELEASE" products={newReleases} viewAllHref="/category/new-release/" />
+  <ProductRail title="NEW RELEASE" products={releases} viewAllHref="/category/new-release/" />
 
   <section class="split" aria-label="Featured edits">
-    <a class="split__item" href="/category/pajamas-sleepwear/">
-      <Image
-        src={loungeImage}
+    <a class="split__item" href={content.banner1.link}>
+      <Photo
+        name="banner-lounge"
         alt="Red satin sleepwear"
-        widths={[480, 720, 960, 1280]}
         sizes="(max-width: 760px) 100vw, 50vw"
         loading="lazy"
       />
+      <video
+        class="bg-video"
+        muted
+        loop
+        playsinline
+        preload="none"
+        aria-hidden="true"
+        tabindex="-1"
+        data-bg-video
+        data-src-lg="/video/lounge-1080.mp4"
+        data-src-sm="/video/lounge-720.mp4"></video>
+      <LogoMark
+        class="split__logo"
+        src={logoVerticalBanner.src}
+        width={1065}
+        height={235}
+        bleed={[37.11, 8.56, 40.51]}
+      />
       <div class="split__content">
-        <h2 class="split__title">Lounge In Luxury</h2>
-        <span class="btn btn--black">Discover Now</span>
+        <h2 class="split__title">{content.banner1.title}</h2>
+        <span class="btn btn--black">{content.banner1.button}</span>
       </div>
     </a>
-    <a class="split__item" href="/products/">
-      <Image
-        src={bestsellerImage}
+    <a class="split__item" href={content.banner2.link}>
+      <Photo
+        name="banner-bestseller"
         alt="Pink satin robe on a bed"
-        widths={[480, 720, 960, 1280]}
         sizes="(max-width: 760px) 100vw, 50vw"
         loading="lazy"
       />
+      <video
+        class="bg-video"
+        muted
+        loop
+        playsinline
+        preload="none"
+        aria-hidden="true"
+        tabindex="-1"
+        data-bg-video
+        data-src-lg="/video/bestseller-1080.mp4"
+        data-src-sm="/video/bestseller-720.mp4"></video>
       <div class="split__content">
-        <h2 class="split__title">The Bestseller Edit</h2>
-        <span class="btn btn--black">Discover Now</span>
+        <h2 class="split__title">{content.banner2.title}</h2>
+        <span class="btn btn--black">{content.banner2.button}</span>
       </div>
     </a>
   </section>
 
-  <Marquee text={site.marquee} />
+  <Marquee phrases={site.marquee} />
 
   <CategoryGrid />
 
   <section class="bridal">
-    <Image
+    <Photo
+      name="bridal"
       class="bridal__image"
-      src={bridalImage}
       alt="Bride in white lace bridal lingerie holding a bouquet"
-      widths={[480, 800, 1280, 1920]}
       sizes="(max-width: 900px) 100vw, 67vw"
       loading="lazy"
     />
     <div class="bridal__content">
       <div class="bridal__text">
-        <h2 class="bridal__title">New Beginnings</h2>
-        <p>
-          The dress gets all the attention, but the pieces you put on first set the tone for everything that follows.
-          Discover our bridal lingerie sets, crafted from silky satin, sheer mesh and intricate lace. Luxury bridal
-          underwear designed to be worn well beyond one special day.
-        </p>
-        <a class="bridal__link" href="/category/lingerie/">Discover Bridal Edit</a>
+        <h2 class="bridal__title">{content.feature.title}</h2>
+        <p>{content.feature.text}</p>
+        <a class="bridal__link" href={content.feature.link}>{content.feature.button}</a>
       </div>
-      <img class="bridal__logo" src={logoVertical.src} width="853" height="187" alt="" loading="lazy" />
+      <LogoMark
+        class="bridal__logo"
+        src={logoVerticalBridal.src}
+        width={853}
+        height={189}
+        bleed={[46.14, 10.69, 50.37]}
+      />
     </div>
   </section>
 
@@ -156,10 +173,9 @@ const jsonLd = [
     {
       promos.map((promo) => (
         <a class="promo" href={promo.href}>
-          <Image
-            src={promo.image}
+          <Photo
+            name={promo.image}
             alt=""
-            widths={[480, 800, 1154]}
             sizes="(max-width: 760px) 100vw, 50vw"
             loading="lazy"
           />
@@ -173,19 +189,7 @@ const jsonLd = [
     }
   </section>
 
-  <section class="services" aria-label="Our service">
-    <ul>
-      {
-        services.map((service) => (
-          <li>
-            <img src={service.icon.src} width={service.icon.width} height={service.icon.height} alt="" loading="lazy" />
-            <h3>{service.title}</h3>
-            <p>{service.text}</p>
-          </li>
-        ))
-      }
-    </ul>
-  </section>
+  <Benefits />
 </Base>
 
 <style>
@@ -232,6 +236,26 @@ const jsonLd = [
     font-size: clamp(42px, 5vw, 96px);
   }
 
+  /* Background videos. The photo below each video shows until the video plays. */
+  .bg-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.6s ease;
+  }
+
+  .bg-video.is-playing {
+    opacity: 1;
+  }
+
+  .hero .bg-video {
+    object-position: center 30%;
+  }
+
   /* Two featured banners */
   .split {
     display: grid;
@@ -245,14 +269,28 @@ const jsonLd = [
     overflow: hidden;
   }
 
-  .split__item :global(img) {
+  .split__item {
+    container-type: size;
+  }
+
+  /* The logo runs bottom-to-top along the right edge of the first banner. */
+  .split__item :global(.split__logo) {
+    position: absolute;
+    right: 0;
+    top: 50%;
+    width: 100cqh;
+    rotate: -90deg;
+    translate: calc(50% - 11.03cqh) -50%;
+  }
+
+  .split__item > :global(img) {
     width: 100%;
     height: 100%;
     object-fit: cover;
     transition: transform 0.6s ease;
   }
 
-  .split__item:hover :global(img) {
+  .split__item:hover > :global(img) {
     transform: scale(1.03);
   }
 
@@ -315,21 +353,31 @@ const jsonLd = [
   }
 
   .bridal__title {
-    padding-bottom: 16px;
     font-family: var(--font-display);
     font-size: 34px;
     font-weight: 400;
-    line-height: 1;
+    line-height: 51px;
     letter-spacing: -0.4px;
   }
 
   .bridal__link {
     justify-self: start;
-    padding-bottom: 2px;
-    border-bottom: 1px solid currentColor;
-    font-size: 12px;
+    margin-top: 26px;
+    padding: 12px 52px;
+    border: 1px solid #fff;
+    background: #fff;
+    color: #000;
+    font-size: 16px;
     font-weight: 400;
-    line-height: 14.88px;
+    line-height: 1.15;
+    letter-spacing: 0;
+    text-transform: uppercase;
+    transition: background-color 0.2s, color 0.2s;
+  }
+
+  .bridal__link:hover {
+    background: transparent;
+    color: #fff;
   }
 
   /* The logo runs bottom-to-top along the right edge, as long as the section is high. */
@@ -339,15 +387,13 @@ const jsonLd = [
     }
   }
 
-  .bridal__logo {
+  .bridal :global(.bridal__logo) {
     position: absolute;
-    left: 100%;
+    right: 0;
     top: 50%;
     width: 100cqh;
-    max-width: none;
-    height: auto;
     rotate: -90deg;
-    translate: calc(-50% - 10.96cqh) -50%;
+    translate: calc(50% - 11.08cqh) -50%;
   }
 
   /* Gift cards and outlet */
@@ -382,7 +428,7 @@ const jsonLd = [
     position: absolute;
     inset: 0;
     z-index: -1;
-    background: rgba(0, 0, 0, 0.2);
+    background: rgba(0, 0, 0, 0.4);
   }
 
   .promo__content {
@@ -402,62 +448,22 @@ const jsonLd = [
   }
 
   .promo__text {
-    font-size: clamp(18px, 1.33vw, 25.6px);
-    font-weight: 700;
+    font-size: clamp(18px, 1.25vw, 24px);
+    font-weight: 400;
     line-height: 1;
   }
 
   .promo__cta {
     padding: 13.5px 14px;
     border: 1px solid #fff;
-    background: #fff;
-    color: #000;
-    font-family: var(--font-display);
     font-size: 12.6px;
-    line-height: 1;
+    line-height: 12px;
     transition: background-color 0.2s, color 0.2s;
   }
 
   .promo:hover .promo__cta {
-    background: #000;
-    color: #fff;
-  }
-
-  /* Service row */
-  .services {
-    padding: 56px clamp(16px, 6.9vw, 132.5px);
-    background: var(--yellow-200);
+    background: #fff;
     color: #000;
-  }
-
-  .services ul {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 20px;
-  }
-
-  .services li {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 13px;
-    padding-inline: clamp(0px, 2.5vw, 48px);
-    font-family: var(--font-accent);
-    font-style: italic;
-    font-size: 12.6px;
-    text-align: center;
-  }
-
-  .services h3 {
-    margin-top: 5px;
-    font-size: inherit;
-    font-weight: 700;
-    line-height: 1;
-  }
-
-  .services p {
-    font-weight: 500;
-    line-height: 20.22px;
   }
 
   @media (max-width: 900px) {
@@ -476,10 +482,10 @@ const jsonLd = [
       max-width: none;
     }
 
-    .bridal__logo {
-      position: static;
+    .bridal :global(.bridal__logo) {
+      position: relative;
+      inset: auto;
       width: 100%;
-      height: auto;
       rotate: none;
       translate: none;
     }
@@ -491,6 +497,10 @@ const jsonLd = [
     }
 
     .hero__image {
+      object-position: 38% 30%;
+    }
+
+    .hero .bg-video {
       object-position: 38% 30%;
     }
 
@@ -527,13 +537,38 @@ const jsonLd = [
       line-height: 1.05;
     }
 
-    .services {
-      padding: 32px 24px;
-    }
-
-    .services ul {
-      grid-template-columns: 1fr;
-      gap: 32px;
+    .split__item :global(.split__logo) {
+      display: none;
     }
   }
 </style>
+
+<script>
+  // Background videos load only when they come into view, and stop when they go out of view.
+  // With "reduce motion" on, the photos stay.
+  const videos = document.querySelectorAll<HTMLVideoElement>('[data-bg-video]');
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const saveData = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+
+  if (videos.length > 0 && !reduceMotion && !saveData && 'IntersectionObserver' in window) {
+    const small = window.matchMedia('(max-width: 760px)').matches;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const video = entry.target as HTMLVideoElement;
+          if (entry.isIntersecting) {
+            if (!video.src) {
+              video.src = (small ? video.dataset.srcSm : video.dataset.srcLg) ?? '';
+              video.addEventListener('playing', () => video.classList.add('is-playing'), { once: true });
+            }
+            video.play().catch(() => {});
+          } else if (!video.paused) {
+            video.pause();
+          }
+        }
+      },
+      { rootMargin: '200px 0px' },
+    );
+    videos.forEach((video) => observer.observe(video));
+  }
+</script>

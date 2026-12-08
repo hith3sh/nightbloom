@@ -1,0 +1,206 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import { all, first, run, batch, stmt } from '../../../lib/db';
+import { text, flag } from '../../../lib/admin';
+import { slugify, mediaUrl } from '../../../lib/format';
+
+const isNew = Astro.params.id === 'new';
+const id = isNew ? 0 : Number(Astro.params.id);
+const existing = isNew
+  ? null
+  : await first<{
+      id: number; slug: string; name: string; seo_title: string; description: string; image_key: string | null; kind: string;
+      rule: string | null; status: string; is_favorite: number; in_menu: number;
+    }>('SELECT * FROM collections WHERE id = ?', id);
+if (!isNew && !existing) return Astro.redirect('/admin/collections/');
+
+let v = {
+  name: existing?.name ?? '', slug: existing?.slug ?? '', seoTitle: existing?.seo_title ?? '', description: existing?.description ?? '',
+  imageKey: existing?.image_key ?? '', kind: existing?.kind ?? 'manual', rule: existing?.rule ?? 'new', status: existing?.status ?? 'active',
+  favorite: existing?.is_favorite ?? 0, menu: existing?.in_menu ?? 0,
+};
+const products = await all<{ id: number; name: string; status: string; member: number }>(
+  `SELECT p.id, p.name, p.status, EXISTS (SELECT 1 FROM product_collections WHERE product_id = p.id AND collection_id = ?) AS member
+   FROM products p WHERE p.status <> 'archived' ORDER BY p.name`,
+  id,
+);
+let members = new Set(products.filter((product) => product.member).map((product) => product.id));
+const errors: string[] = [];
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  if (text(form, '_action') === 'delete' && existing) {
+    await run('DELETE FROM collections WHERE id = ?', id);
+    return Astro.redirect('/admin/collections/?deleted=1');
+  }
+  v = {
+    name: text(form, 'name'), slug: slugify(text(form, 'slug') || text(form, 'name')), seoTitle: text(form, 'seo_title'),
+    description: text(form, 'description'), imageKey: text(form, 'image_key'), kind: text(form, 'kind') === 'automatic' ? 'automatic' : 'manual',
+    rule: text(form, 'rule'), status: text(form, 'status') === 'draft' ? 'draft' : 'active', favorite: flag(form, 'favorite'), menu: flag(form, 'menu'),
+  };
+  members = new Set(form.getAll('products').map(Number).filter(Boolean));
+  if (!v.name) errors.push('Give the collection a name.');
+  if (!v.slug) errors.push('Give the collection a URL.');
+  if (v.kind === 'automatic' && !['new', 'sale', 'all'].includes(v.rule)) errors.push('Select a rule for the automatic collection.');
+  if (v.imageKey && !/^[\w\-/]+\.\w+$/.test(v.imageKey)) errors.push('The cover image is not correct. Upload it again.');
+  if (await first('SELECT 1 FROM collections WHERE slug = ? AND id <> ?', v.slug, id)) errors.push(`The URL /category/${v.slug}/ belongs to a different collection.`);
+
+  if (errors.length === 0) {
+    const fields = [v.slug, v.name, v.seoTitle, v.description, v.imageKey || null, v.kind, v.kind === 'automatic' ? v.rule : null, v.status, v.favorite, v.menu];
+    let collectionId = id;
+    if (isNew) {
+      const created = await run(
+        `INSERT INTO collections (slug, name, seo_title, description, image_key, kind, rule, status, is_favorite, in_menu, position)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM collections))`,
+        ...fields,
+      );
+      collectionId = created.meta.last_row_id;
+    } else {
+      await run(
+        'UPDATE collections SET slug = ?, name = ?, seo_title = ?, description = ?, image_key = ?, kind = ?, rule = ?, status = ?, is_favorite = ?, in_menu = ? WHERE id = ?',
+        ...fields,
+        id,
+      );
+    }
+    if (v.kind === 'manual') {
+      await batch([
+        stmt('DELETE FROM product_collections WHERE collection_id = ?', collectionId),
+        ...[...members].map((productId) =>
+          stmt('INSERT OR IGNORE INTO product_collections (product_id, collection_id) SELECT id, ? FROM products WHERE id = ?', collectionId, productId),
+        ),
+      ]);
+    }
+    return Astro.redirect(`/admin/collections/${collectionId}/?saved=1`);
+  }
+}
+const title = isNew ? 'Create collection' : 'Edit collection';
+---
+
+<Admin title={title} section="collections" crumbs={[{ label: 'Collections', href: '/admin/collections/' }, { label: title }]} description={existing?.name}>
+  <Fragment slot="actions">
+    <a class="abtn" href="/admin/collections/">Discard</a>
+    <button class="abtn abtn--primary" type="submit" form="collection">Save collection</button>
+  </Fragment>
+
+  {Astro.url.searchParams.get('saved') && errors.length === 0 && <p class="flash">The collection is saved.</p>}
+  {errors.length > 0 && <div class="flash flash--error">{errors.map((error) => <p>{error}</p>)}</div>}
+
+  <form id="collection" method="post" class="cols">
+    <div class="stack">
+      <section class="card card--pad stack">
+        <h2 class="card__title">General information</h2>
+        <label class="field"><span>Name</span><input name="name" value={v.name} required maxlength="80" /></label>
+        <label class="field"><span>Description</span><textarea name="description" rows="3" style="min-height:90px">{v.description}</textarea><small>Shown below the title on the collection page, and to search engines.</small></label>
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Products</h2>
+        <div class="field-row">
+          <label class="field">
+            <span>Type</span>
+            <select name="kind">
+              <option value="manual" selected={v.kind === 'manual'}>Manual: you select the products</option>
+              <option value="automatic" selected={v.kind === 'automatic'}>Automatic: a rule selects the products</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Rule (automatic only)</span>
+            <select name="rule">
+              <option value="new" selected={v.rule === 'new'}>Products marked for New Release</option>
+              <option value="sale" selected={v.rule === 'sale'}>Products with a compare-at price</option>
+              <option value="all" selected={v.rule === 'all'}>All active products</option>
+            </select>
+          </label>
+        </div>
+        <fieldset class="field" style="border:0;padding:0;margin:0">
+          <span>Products in a manual collection</span>
+          <div class="picker">
+            {products.length === 0 && <p class="muted">No products yet.</p>}
+            {
+              products.map((product) => (
+                <label class="check">
+                  <input type="checkbox" name="products" value={product.id} checked={members.has(product.id)} />
+                  {product.name}{product.status === 'draft' && <span class="muted"> · Draft</span>}
+                </label>
+              ))
+            }
+          </div>
+        </fieldset>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card card--pad stack">
+        <h2 class="card__title">Status</h2>
+        <label class="field">
+          <span>Collection status</span>
+          <select name="status">
+            <option value="active" selected={v.status === 'active'}>Published</option>
+            <option value="draft" selected={v.status === 'draft'}>Draft</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="menu" checked={Boolean(v.menu)} /> Show in the main menu</label>
+        <label class="check"><input type="checkbox" name="favorite" checked={Boolean(v.favorite)} /> Show in "All Your Favorite" on the home page</label>
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Cover image</h2>
+        <div class="cover" data-photo>
+          {v.imageKey && <img src={mediaUrl(v.imageKey, true)} alt="" />}
+          <input type="hidden" name="image_key" value={v.imageKey} />
+          <label class="abtn" style="cursor:pointer">
+            {v.imageKey ? 'Replace image' : 'Add image'}
+            <input class="sr-only" type="file" accept="image/*" />
+          </label>
+          <p class="note" data-photo-status>Used on the home page and in link previews.</p>
+        </div>
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Search engine listing</h2>
+        <label class="field"><span>Page title</span><input name="seo_title" value={v.seoTitle} placeholder={v.name} maxlength="70" /></label>
+        <label class="field"><span>URL</span><input name="slug" value={v.slug} placeholder="Made from the name" /><small>/category/{v.slug || '...'}/</small></label>
+        {existing && <a class="abtn" href={`/category/${existing.slug}/`} target="_blank" rel="noopener">View on storefront</a>}
+      </section>
+    </div>
+  </form>
+
+  {
+    existing && (
+      <form method="post" data-confirm="Delete this collection? The products stay in the store.">
+        <input type="hidden" name="_action" value="delete" />
+        <button class="abtn abtn--danger" type="submit">Delete collection</button>
+      </form>
+    )
+  }
+</Admin>
+
+<style>
+  .picker {
+    display: grid;
+    gap: 8px;
+    max-height: 320px;
+    padding: 12px;
+    overflow-y: auto;
+    border: 1px solid var(--a-line);
+    border-radius: 8px;
+  }
+
+  .cover {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+  }
+
+  .cover img {
+    width: 100%;
+    aspect-ratio: 366 / 194;
+    border-radius: 8px;
+    object-fit: cover;
+    object-position: center 20%;
+  }
+</style>
+
+<script>
+  import '../../../scripts/admin-upload';
+</script>

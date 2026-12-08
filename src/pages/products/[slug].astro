@@ -1,38 +1,45 @@
 ---
-import { Image, getImage } from 'astro:assets';
 import Base from '../../layouts/Base.astro';
-import ProductCard from '../../components/ProductCard.astro';
+import Benefits from '../../components/Benefits.astro';
 import ProductRail from '../../components/ProductRail.astro';
 import CategoryGrid from '../../components/CategoryGrid.astro';
 import SizeGuide from '../../components/SizeGuide.astro';
-import { products, getProduct, type Product } from '../../data/products';
-import { getCategory } from '../../data/categories';
-import { site, formatPrice, whatsappLink } from '../../data/site';
+import { allProducts, getProduct, soldOut } from '../../lib/catalog';
+import { first } from '../../lib/db';
+import { mediaUrl } from '../../lib/format';
+import moneyIcon from '../../assets/icons/benefit-money.svg';
+import packageIcon from '../../assets/icons/benefit-package.svg';
+import truckIcon from '../../assets/icons/benefit-truck.svg';
+import tagIcon from '../../assets/icons/benefit-tag.svg';
+import { formatPrice, whatsappLink } from '../../data/site';
 
-export function getStaticPaths() {
-  return products.map((product) => ({ params: { slug: product.slug }, props: { product } }));
-}
-
-interface Props {
-  product: Product;
-}
-const { product } = Astro.props;
+const site = Astro.locals.site;
+const product = await getProduct(Astro.params.slug ?? '');
+if (!product) return Astro.rewrite('/404/');
 
 const price = formatPrice(product.price);
 const pageUrl = new URL(`/products/${product.slug}/`, site.url).href;
-const description = product.description.join(' ');
-const category = getCategory(product.categories[0]);
-const look = (product.completeTheLook ?? []).map(getProduct).filter((p): p is Product => Boolean(p));
-const related = products.filter((p) => p.slug !== product.slug).slice(0, 8);
-const firstAvailable = product.sizes.find((size) => size.available);
+const description = product.seoDescription || product.description.join(' ');
+// The first manual collection of the product, for the breadcrumb.
+const category = await first<{ name: string; slug: string }>(
+  `SELECT c.name, c.slug FROM product_collections pc JOIN collections c ON c.id = pc.collection_id
+   WHERE pc.product_id = ? AND c.status = 'active' ORDER BY c.position LIMIT 1`,
+  product.id,
+);
+const promises = [
+  { icon: moneyIcon, title: 'Cash on delivery' },
+  { icon: packageIcon, title: 'Discreet packaging' },
+  { icon: truckIcon, title: 'Islandwide delivery' },
+  { icon: tagIcon, title: 'Free delivery over Rs. 10,000' },
+];
+const related = (await allProducts()).filter((p) => p.slug !== product.slug).slice(0, 8);
+const firstAvailable = !soldOut(product);
+const addError = { size: 'Select a colour and a size that is available.', stock: 'There is not enough stock of this colour and size.' }[
+  Astro.url.searchParams.get('error') ?? ''
+];
 const orderMessage = `Hello Nightbloom, I want to order: ${product.name} (${site.currency} ${price.whole}.${price.cents}). ${pageUrl}`;
 
-const schemaImages = await Promise.all(
-  product.images.map(async (image) => {
-    const out = await getImage({ src: image.src, width: 1200, format: 'jpg' });
-    return new URL(out.src, site.url).href;
-  }),
-);
+const schemaImages = product.images.map((image) => new URL(mediaUrl(image.key), site.url).href);
 
 const jsonLd = [
   {
@@ -77,9 +84,9 @@ const jsonLd = [
 ---
 
 <Base
-  title={product.name}
+  title={product.seoTitle || product.name}
   description={description.slice(0, 158)}
-  image={product.images[0].src}
+  image={product.images[0] ? mediaUrl(product.images[0].key) : undefined}
   ogType="product"
   jsonLd={jsonLd}
 >
@@ -104,20 +111,28 @@ const jsonLd = [
           {
             product.images.map((image, index) => (
               <li>
-                <Image
-                  src={image.src}
-                  alt={image.alt}
-                  widths={[400, 600, 800, 1000]}
+                <img
+                  src={mediaUrl(image.key)}
+                  srcset={`${mediaUrl(image.key, true)} 640w, ${mediaUrl(image.key)} 1600w`}
                   sizes="(max-width: 900px) 86vw, 25vw"
+                  alt={image.alt}
                   loading={index === 0 ? 'eager' : 'lazy'}
                   fetchpriority={index === 0 ? 'high' : 'auto'}
+                  decoding="async"
                 />
               </li>
             ))
           }
         </ul>
 
-        <section class="info" data-product data-name={product.name} data-url={pageUrl} data-whatsapp={site.whatsapp}>
+        <section
+          class="info"
+          data-product
+          data-name={product.name}
+          data-url={pageUrl}
+          data-whatsapp={site.whatsapp}
+          data-variants={JSON.stringify(product.variants.map((v) => [v.colour, v.size, v.available]))}
+        >
           <h1 class="info__title">{product.name}</h1>
           <p class="info__price">Rs {price.whole}.{price.cents} {site.currency}</p>
 
@@ -128,9 +143,15 @@ const jsonLd = [
             </div>
           </div>
 
-          <div class="info__block option" role="radiogroup" aria-labelledby="colour-label">
+          <form method="post" action="/cart/" data-add-form>
+          <input type="hidden" name="_action" value="add" />
+          <input type="hidden" name="product_id" value={product.id} />
+          <input type="hidden" name="back" value={`/products/${product.slug}/`} />
+          {product.colours.length === 0 && <input type="hidden" name="colour" value="" />}
+          {product.sizes.length === 0 && <input type="hidden" name="size" value="" />}
+          <div class="info__block option" role="radiogroup" aria-labelledby="colour-label" hidden={product.colours.length === 0}>
             <p class="label" id="colour-label">
-              Colour <span class="option__value" data-colour-value>{product.colours[0].name}</span>
+              Colour <span class="option__value" data-colour-value>{product.colours[0]?.name}</span>
             </p>
             <div class="swatches">
               {
@@ -145,7 +166,7 @@ const jsonLd = [
             </div>
           </div>
 
-          <div class="info__block option" role="radiogroup" aria-labelledby="size-label">
+          <div class="info__block option" role="radiogroup" aria-labelledby="size-label" hidden={product.sizes.length === 0}>
             <p class="label" id="size-label">
               Size <span class="option__value option__value--light" data-size-value>Please select</span>
             </p>
@@ -154,7 +175,7 @@ const jsonLd = [
               {
                 product.sizes.map((size) => (
                   <label class:list={['size', { 'size--unavailable': !size.available }]}>
-                    <input type="radio" name="size" value={size.label} disabled={!size.available} class="sr-only" />
+                    <input type="radio" name="size" value={size.label} disabled={!size.available} required class="sr-only" />
                     <span>{size.label}</span>
                     {!size.available && <span class="sr-only"> (not available)</span>}
                   </label>
@@ -163,23 +184,28 @@ const jsonLd = [
             </div>
           </div>
 
+          {addError && <p class="add-error" role="alert">{addError}</p>}
           <div class="actions">
-            <a class="action action--primary" href={whatsappLink(orderMessage)} target="_blank" rel="noopener" data-order>
+            <button type="submit" class="action action--primary" disabled={!firstAvailable}>{firstAvailable ? 'Add to cart' : 'Sold out'}</button>
+            <a class="action" href={whatsappLink(site.whatsapp, orderMessage)} target="_blank" rel="noopener" data-order>
               Order on WhatsApp
             </a>
-            <a class="action" href={`tel:${site.phoneE164}`}>Call to order</a>
+            <a class="action action--quiet" href={`tel:${site.phoneE164}`}>Call to order</a>
           </div>
+          </form>
 
-          {
-            look.length > 0 && (
-              <div class="look">
-                <h2 class="look__title">Complete the look</h2>
-                <div class="look__grid">
-                  {look.map((item) => <ProductCard product={item} compact sizes="(max-width: 900px) 45vw, 16vw" />)}
-                </div>
-              </div>
-            )
-          }
+          <ul class="promises">
+            {
+              promises.map((promise) => (
+                <li>
+                  <span class="promises__icon">
+                    <img src={promise.icon.src} width="32" height="32" alt="" loading="lazy" />
+                  </span>
+                  {promise.title}
+                </li>
+              ))
+            }
+          </ul>
         </section>
       </div>
     </div>
@@ -187,6 +213,8 @@ const jsonLd = [
     <ProductRail title="You May Also Like" products={related} small />
     <CategoryGrid small />
   </div>
+
+  <Benefits />
 
   <SizeGuide />
 </Base>
@@ -198,8 +226,19 @@ const jsonLd = [
     const colourValue = root.querySelector('[data-colour-value]');
     const sizeValue = root.querySelector('[data-size-value]');
 
+    // [colour, size, available] for each variant.
+    const variants: [string, string, number][] = JSON.parse(root.dataset.variants ?? '[]');
+    const sizeInputs = [...root.querySelectorAll<HTMLInputElement>('input[name="size"][type="radio"]')];
+
     const update = () => {
       const colour = root.querySelector<HTMLInputElement>('input[name="colour"]:checked')?.value;
+      // A size is available when the selected colour has stock in it.
+      for (const input of sizeInputs) {
+        const available = variants.some(([c, s, n]) => (colour === undefined || c === colour) && s === input.value && n > 0);
+        input.disabled = !available;
+        if (!available) input.checked = false;
+        input.closest('.size')?.classList.toggle('size--unavailable', !available);
+      }
       const size = root.querySelector<HTMLInputElement>('input[name="size"]:checked')?.value;
       if (colourValue && colour) colourValue.textContent = colour;
       if (sizeValue) sizeValue.textContent = size ?? 'Please select';
@@ -282,7 +321,8 @@ const jsonLd = [
 
   .info__price {
     margin-top: 20px;
-    font-size: 18px;
+    color: var(--yellow-300);
+    font-size: 20px;
     font-weight: 700;
     line-height: 22.56px;
   }
@@ -298,11 +338,15 @@ const jsonLd = [
     line-height: 18.38px;
   }
 
+  .info__block > h2.label {
+    font-size: 16px;
+  }
+
   .info__description {
     display: grid;
     gap: 12px;
-    margin-top: 12px;
-    color: var(--yellow-100);
+    margin-top: 16px;
+    color: var(--yellow-200);
     font-weight: 300;
   }
 
@@ -424,25 +468,53 @@ const jsonLd = [
 
   .action--primary {
     background: var(--red-300);
+    width: 100%;
   }
 
-  .look {
+  .action:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .action--quiet {
+    border-color: transparent;
+    text-decoration: underline;
+    font-weight: 400;
+  }
+
+  .add-error {
+    margin-top: 24px;
+    color: #f2b8b8;
+  }
+
+  /* Four service tiles below the order buttons. */
+  .promises {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 22px 21px;
     margin-top: 40px;
   }
 
-  .look__title {
-    padding-bottom: 16px;
-    border-bottom: 1px solid #ddd;
+  .promises li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    min-height: 199px;
+    padding: 24px 12px;
+    background: #171717;
+    font-family: var(--font-display);
     font-size: 16px;
-    font-weight: 400;
-    text-transform: capitalize;
+    line-height: 25px;
+    text-align: center;
   }
 
-  .look__grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    margin-top: 16px;
+  .promises__icon {
+    display: flex;
+    padding: 10px;
+    border-radius: 100px;
+    background: var(--yellow-300);
   }
 
   @media (max-width: 900px) {
@@ -473,6 +545,17 @@ const jsonLd = [
 
     .info {
       position: static;
+    }
+
+    .promises {
+      gap: 8px;
+      margin-top: 24px;
+    }
+
+    .promises li {
+      gap: 12px;
+      min-height: 117px;
+      padding: 16px 12px;
     }
   }
 </style>

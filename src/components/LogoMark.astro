@@ -1,0 +1,35 @@
+---
+// The logo files from the design include a soft shadow, thus the artwork is larger than the logo.
+// This component gives a box with the size of the logo, and lets the shadow go out of the box.
+interface Props {
+  src: string;
+  /** Size of the logo in the design, without the shadow. Used for the aspect ratio. */
+  width: number;
+  height: number;
+  /** How far the artwork goes out of the logo box, in percent of the box: [top, sides, bottom]. */
+  bleed: [number, number, number];
+  class?: string;
+  /** Load at once. Use for the logo at the top of the page. */
+  eager?: boolean;
+}
+const { src, width, height, bleed, class: className, eager = false } = Astro.props;
+const [top, sides, bottom] = bleed;
+const style = `top:${-top}%;left:${-sides}%;width:${100 + 2 * sides}%;height:${100 + top + bottom}%`;
+---
+
+<span class:list={['logo-mark', className]} style={`aspect-ratio:${width} / ${height}`}>
+  <img src={src} alt="" style={style} loading={eager ? 'eager' : 'lazy'} decoding="async" />
+</span>
+
+<style>
+  .logo-mark {
+    position: relative;
+    display: block;
+    pointer-events: none;
+  }
+
+  .logo-mark img {
+    position: absolute;
+    max-width: none;
+  }
+</style>

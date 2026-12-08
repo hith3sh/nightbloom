@@ -1,0 +1,45 @@
+---
+import Admin from '../../layouts/Admin.astro';
+import { all } from '../../lib/db';
+import { orderNumber } from '../../lib/format';
+
+const query = (Astro.url.searchParams.get('q') ?? '').trim();
+const like = `%${query}%`;
+const number = Number(query.replace(/\D/g, '')) || -1;
+const [products, orders, customers] = query
+  ? await Promise.all([
+      all<{ id: number; name: string }>(
+        'SELECT id, name FROM products WHERE name LIKE ?1 OR EXISTS (SELECT 1 FROM variants WHERE product_id = products.id AND sku LIKE ?1) ORDER BY name LIMIT 10',
+        like,
+      ),
+      all<{ id: number; number: number; name: string }>(
+        'SELECT id, number, name FROM orders WHERE name LIKE ?1 OR email LIKE ?1 OR phone LIKE ?1 OR number = ?2 ORDER BY created_at DESC LIMIT 10',
+        like,
+        number,
+      ),
+      all<{ id: number; name: string; email: string | null; phone: string }>(
+        'SELECT id, name, email, phone FROM customers WHERE name LIKE ?1 OR email LIKE ?1 OR phone LIKE ?1 ORDER BY name LIMIT 10',
+        like,
+      ),
+    ])
+  : [[], [], []];
+const groups = [
+  { title: 'Products', rows: products.map((row) => ({ href: `/admin/products/${row.id}/`, label: row.name, sub: '' })) },
+  { title: 'Orders', rows: orders.map((row) => ({ href: `/admin/orders/${row.id}/`, label: orderNumber(row.number), sub: row.name })) },
+  { title: 'Customers', rows: customers.map((row) => ({ href: `/admin/customers/${row.id}/`, label: row.name, sub: row.email ?? row.phone })) },
+];
+const found = groups.reduce((sum, group) => sum + group.rows.length, 0);
+---
+
+<Admin title="Search" section="" crumbs={[{ label: 'Search' }]} description={query ? `${found} results for "${query}"` : 'Type a product, an order number or a customer in the search field.'}>
+  {groups.filter((group) => group.rows.length > 0).map((group) => (
+    <section class="card">
+      <div class="card--pad"><h2 class="card__title">{group.title}</h2></div>
+      <table class="table">
+        <tbody>
+          {group.rows.map((row) => <tr><td><a class="table__main" href={row.href}>{row.label}</a></td><td class="muted">{row.sub}</td></tr>)}
+        </tbody>
+      </table>
+    </section>
+  ))}
+</Admin>

@@ -17,8 +17,9 @@ const first = sizeGuide.rows[0];
 
     <h2 id="size-guide-title" class="title">Size Guide</h2>
 
-    <div class="figure-box">
-      <div class="sizes" role="group" aria-label="Select a size">
+    <div class="picker">
+      <p class="picker__label" id="size-guide-picker">Select Preferred Size</p>
+      <div class="sizes" role="group" aria-labelledby="size-guide-picker">
         {
           sizeGuide.rows.map((row, index) => (
             <button type="button" aria-pressed={index === 0 ? 'true' : 'false'} data-size={row.size}>
@@ -27,7 +28,9 @@ const first = sizeGuide.rows[0];
           ))
         }
       </div>
+    </div>
 
+    <div class="figure-box">
       <div class="figure" aria-hidden="true">
         <img class="body" src={bodyOutline.src} width="122" height="400" alt="" />
         <img class="body-lines" src={bodyLines.src} width="137" height="382" alt="" />
@@ -152,25 +155,33 @@ const first = sizeGuide.rows[0];
     letter-spacing: 0.6px;
   }
 
+  .picker {
+    width: 100%;
+  }
+
+  .picker__label {
+    margin-bottom: 12px;
+    font-size: 16px;
+    font-weight: 700;
+  }
+
   .figure-box {
     display: flex;
     justify-content: center;
-    gap: clamp(12px, 8vw, 67px);
     width: 100%;
-    padding: 24px 12px 27px;
+    padding: 25px 12px 28px;
     border: 1px solid var(--yellow-100);
     background: #0c0c0c;
     overflow-x: auto;
   }
 
   .sizes {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
     gap: 8px;
   }
 
   .sizes button {
-    width: 52px;
     height: 52px;
     border: 0.5px solid #fff;
     font-size: 14px;
@@ -206,12 +217,12 @@ const first = sizeGuide.rows[0];
   }
 
   .trousers {
-    left: 229px;
+    left: calc(229px + var(--shift, 0px));
     top: 118px;
   }
 
   .garment-lines {
-    left: 240px;
+    left: calc(240px + var(--shift, 0px));
     top: 118px;
   }
 
@@ -252,12 +263,12 @@ const first = sizeGuide.rows[0];
   }
 
   .pill--rise {
-    left: 290.5px;
+    left: calc(290.5px + var(--shift, 0px));
     top: 110.5px;
   }
 
   .pill--inseam {
-    left: 371.5px;
+    left: calc(371.5px + var(--shift, 0px));
     top: 191.5px;
   }
 
@@ -305,9 +316,32 @@ const first = sizeGuide.rows[0];
     background: #1c1c1c;
   }
 
+  /* Mobile design: no label, a narrower drawing, less space at the sides. */
   @media (max-width: 560px) {
-    .figure-box {
-      justify-content: flex-start;
+    .size-guide {
+      padding: 0;
+    }
+
+    .panel {
+      padding: 42px 12px 60px;
+    }
+
+    .picker__label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    .figure {
+      --shift: -40px;
+      width: 348px;
+    }
+
+    table {
+      min-width: 480px;
     }
   }
 </style>

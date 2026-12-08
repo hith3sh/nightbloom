@@ -1,0 +1,182 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import { all, getSetting } from '../../../lib/db';
+import { text, flag, paymentMethods } from '../../../lib/admin';
+import { quote, createOrder, type CheckoutSettings, type OrderInput } from '../../../lib/orders';
+import { money, parseMoney } from '../../../lib/format';
+
+const admin = Astro.locals.admin!;
+const variants = await all<{ id: number; name: string; colour_name: string; size: string; sku: string; available: number; price_cents: number }>(
+  `SELECT v.id, p.name, v.colour_name, v.size, v.sku, v.on_hand - v.committed AS available, p.price_cents
+   FROM variants v JOIN products p ON p.id = v.product_id WHERE p.status <> 'archived' ORDER BY p.name, v.position`,
+);
+const settings = await getSetting<CheckoutSettings>('checkout');
+
+// A customer can be filled in from their profile: /admin/orders/new/?customer=12
+const from = Number(Astro.url.searchParams.get('customer'));
+const known = from
+  ? (await all<{ name: string; email: string | null; phone: string; address_line1: string; address_line2: string; city: string; postal_code: string }>(
+      'SELECT name, email, phone, address_line1, address_line2, city, postal_code FROM customers WHERE id = ?',
+      from,
+    ))[0]
+  : null;
+
+let v = {
+  name: known?.name ?? '', email: known?.email ?? '', phone: known?.phone ?? '', address1: known?.address_line1 ?? '',
+  address2: known?.address_line2 ?? '', city: known?.city ?? '', postal: known?.postal_code ?? '', note: '',
+  paymentMethod: 'cod', paid: 0, promo: '', shipping: '',
+};
+let lines: { variantId: number; quantity: number }[] = [{ variantId: 0, quantity: 1 }];
+let errors: string[] = [];
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  v = {
+    name: text(form, 'name'), email: text(form, 'email').toLowerCase(), phone: text(form, 'phone'), address1: text(form, 'address1'),
+    address2: text(form, 'address2'), city: text(form, 'city'), postal: text(form, 'postal'), note: text(form, 'note'),
+    paymentMethod: text(form, 'payment_method'), paid: flag(form, 'paid'), promo: text(form, 'promo'), shipping: text(form, 'shipping'),
+  };
+  const ids = form.getAll('variant').map(Number);
+  const quantities = form.getAll('quantity').map(Number);
+  lines = ids.map((variantId, index) => ({ variantId, quantity: Math.floor(quantities[index]) || 0 })).filter((line) => line.variantId && line.quantity > 0);
+
+  if (!v.name) errors.push('Give the name of the customer.');
+  if (!v.phone) errors.push('Give the phone number of the customer.');
+  if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) errors.push('The email is not correct.');
+  if (!v.address1 || !v.city) errors.push('Give the address and the city.');
+  if (!(v.paymentMethod in paymentMethods)) errors.push('Select a payment method.');
+  const shipping = v.shipping === '' ? null : parseMoney(v.shipping);
+  if (v.shipping !== '' && shipping === null) errors.push('The delivery charge is not a number.');
+
+  const q = await quote(lines, v.promo, { email: v.email, phone: v.phone }, shipping);
+  errors = [...errors, ...q.errors];
+  if (errors.length === 0) {
+    const order = await createOrder(q, {
+      name: v.name, email: v.email, phone: v.phone, address1: v.address1, address2: v.address2, city: v.city, postal: v.postal, note: v.note,
+      paymentMethod: v.paymentMethod as OrderInput['paymentMethod'], paid: Boolean(v.paid), author: admin.name,
+    });
+    return Astro.redirect(`/admin/orders/${order.id}/`);
+  }
+  if (lines.length === 0) lines = [{ variantId: 0, quantity: 1 }];
+}
+---
+
+<Admin
+  title="Create order"
+  section="orders"
+  crumbs={[{ label: 'Orders', href: '/admin/orders/' }, { label: 'Create order' }]}
+  description="Record an order that came in on WhatsApp, on the phone or in person."
+>
+  <Fragment slot="actions">
+    <a class="abtn" href="/admin/orders/">Discard</a>
+    <button class="abtn abtn--primary" type="submit" form="order">Create order</button>
+  </Fragment>
+
+  {errors.length > 0 && <div class="flash flash--error">{errors.map((error) => <p>{error}</p>)}</div>}
+
+  <form id="order" method="post" class="cols">
+    <div class="stack">
+      <section class="card card--pad stack">
+        <div class="card__head" style="margin:0">
+          <h2 class="card__title">Items</h2>
+          <button class="link" type="button" data-add style="border:0;background:none;cursor:pointer">Add item</button>
+        </div>
+        <div class="stack" data-lines>
+          {
+            lines.map((line) => (
+              <div class="line">
+                <select name="variant" aria-label="Product and variant" required>
+                  <option value="">Select a product...</option>
+                  {variants.map((variant) => (
+                    <option value={variant.id} selected={variant.id === line.variantId} disabled={variant.available <= 0}>
+                      {variant.name} · {[variant.colour_name, variant.size].filter(Boolean).join(' / ')} · {variant.sku} · LKR {money(variant.price_cents)} · {Math.max(variant.available, 0)} available
+                    </option>
+                  ))}
+                </select>
+                <input type="number" name="quantity" value={line.quantity} min="1" aria-label="Quantity" required />
+                <button type="button" data-remove aria-label="Remove the item">×</button>
+              </div>
+            ))
+          }
+        </div>
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Payment</h2>
+        <div class="field-row">
+          <label class="field">
+            <span>Payment method</span>
+            <select name="payment_method">
+              {Object.entries(paymentMethods).map(([key, label]) => <option value={key} selected={v.paymentMethod === key}>{label}</option>)}
+            </select>
+          </label>
+          <label class="field">
+            <span>Promotion code</span>
+            <input name="promo" value={v.promo} />
+          </label>
+        </div>
+        <label class="field">
+          <span>Delivery charge (LKR)</span>
+          <input name="shipping" value={v.shipping} inputmode="decimal" placeholder={`Automatic: ${money(settings?.shippingCents ?? 0)}, or free with a promotion`} />
+          <small>Leave empty to use the store delivery charge and the free delivery promotions.</small>
+        </label>
+        <label class="check"><input type="checkbox" name="paid" checked={Boolean(v.paid)} /> The payment is received</label>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card card--pad stack">
+        <h2 class="card__title">Customer</h2>
+        <label class="field"><span>Name</span><input name="name" value={v.name} required autocomplete="off" /></label>
+        <label class="field"><span>Phone number</span><input name="phone" value={v.phone} required inputmode="tel" autocomplete="off" /></label>
+        <label class="field"><span>Email (optional)</span><input type="email" name="email" value={v.email} autocomplete="off" /></label>
+      </section>
+      <section class="card card--pad stack">
+        <h2 class="card__title">Shipping address</h2>
+        <label class="field"><span>Address</span><input name="address1" value={v.address1} required autocomplete="off" /></label>
+        <label class="field"><span>Address line 2 (optional)</span><input name="address2" value={v.address2} autocomplete="off" /></label>
+        <div class="field-row">
+          <label class="field"><span>City</span><input name="city" value={v.city} required autocomplete="off" /></label>
+          <label class="field"><span>Postal code</span><input name="postal" value={v.postal} autocomplete="off" /></label>
+        </div>
+        <label class="field"><span>Note</span><textarea name="note" rows="3" style="min-height:80px">{v.note}</textarea></label>
+      </section>
+    </div>
+  </form>
+</Admin>
+
+<style>
+  .line {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 80px 36px;
+    gap: 8px;
+  }
+
+  .line select,
+  .line input,
+  .line button {
+    height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--a-line);
+    border-radius: 8px;
+    background: var(--a-card);
+  }
+
+  .line button {
+    cursor: pointer;
+  }
+</style>
+
+<script>
+  const lines = document.querySelector<HTMLElement>('[data-lines]')!;
+  document.querySelector('[data-add]')!.addEventListener('click', () => {
+    const line = lines.firstElementChild!.cloneNode(true) as HTMLElement;
+    line.querySelector('select')!.value = '';
+    line.querySelector<HTMLInputElement>('input')!.value = '1';
+    lines.appendChild(line);
+  });
+  lines.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest('[data-remove]');
+    if (button && lines.children.length > 1) button.closest('.line')!.remove();
+  });
+</script>

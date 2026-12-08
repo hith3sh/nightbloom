@@ -1,20 +1,16 @@
 ---
 import Base from '../../layouts/Base.astro';
 import Listing from '../../components/Listing.astro';
-import { categories, type Category } from '../../data/categories';
-import { productsInCategory } from '../../data/products';
-import { site } from '../../data/site';
+import { getCollection, productsInCollection } from '../../lib/catalog';
+import { mediaUrl } from '../../lib/format';
 
-export function getStaticPaths() {
-  return categories.map((category) => ({ params: { slug: category.slug }, props: { category } }));
-}
+const site = Astro.locals.site;
+const category = await getCollection(Astro.params.slug ?? '');
+if (!category) return Astro.rewrite('/404/');
 
-interface Props {
-  category: Category;
-}
-const { category } = Astro.props;
-const items = productsInCategory(category.slug);
+const items = await productsInCollection(category.id);
 const pageUrl = new URL(`/category/${category.slug}/`, site.url).href;
+const imageKey = category.imageKey ?? items[0]?.images[0]?.key;
 
 const jsonLd = [
   {
@@ -43,7 +39,7 @@ const jsonLd = [
 <Base
   title={category.seoTitle}
   description={category.description}
-  image={category.image ?? items[0]?.images[0].src}
+  image={imageKey ? mediaUrl(imageKey) : undefined}
   noindex={items.length === 0}
   jsonLd={items.length > 0 ? jsonLd : undefined}
 >

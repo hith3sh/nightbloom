@@ -1,0 +1,270 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import Tabs from '../../../components/admin/Tabs.astro';
+import { all, first, run, getSetting, now } from '../../../lib/db';
+import { text, flag } from '../../../lib/admin';
+import { hashPassword, verifyPassword } from '../../../lib/auth';
+import { money, parseMoney, dateText } from '../../../lib/format';
+import type { StoreSettings } from '../../../lib/catalog';
+import type { CheckoutSettings } from '../../../lib/orders';
+import { genieConfigured, genieMode } from '../../../lib/genie';
+
+const params = Astro.url.searchParams;
+const tab = params.get('tab') ?? 'general';
+const admin = Astro.locals.admin!;
+const isOwner = admin.role === 'owner';
+
+const store = (await getSetting<StoreSettings>('store'))!;
+const checkout = (await getSetting<CheckoutSettings>('checkout'))!;
+const errors: string[] = [];
+const save = (key: string, value: unknown) =>
+  run('UPDATE settings SET value = ?1, draft = ?1, updated_at = ?2 WHERE key = ?3', JSON.stringify(value), now(), key);
+const done = () => Astro.redirect(`/admin/settings/?tab=${tab}&saved=1`);
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = text(form, '_action');
+
+  if (action === 'general') {
+    const url = (key: string) => (/^https:\/\/[^\s"'<>]+$/.test(text(form, key)) ? text(form, key) : '');
+    Object.assign(store, {
+      email: text(form, 'email'), phoneDisplay: text(form, 'phone'), phoneE164: `+${text(form, 'phone').replace(/\D/g, '').replace(/^940/, '94')}`,
+      whatsapp: text(form, 'whatsapp').replace(/\D/g, ''), address: text(form, 'address'), hours: text(form, 'hours'),
+      facebook: url('facebook'), instagram: url('instagram'), tiktok: url('tiktok'),
+    });
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(store.email)) errors.push('The contact email is not correct.');
+    if (store.whatsapp.length < 9) errors.push('Give the WhatsApp number with the country code, for example 94742540610.');
+    if (errors.length === 0) return (await save('store', store), done());
+  }
+  if (action === 'payments') {
+    checkout.cashOnDelivery = Boolean(flag(form, 'cod'));
+    checkout.cardPayments = Boolean(flag(form, 'card'));
+    checkout.bankDetails = text(form, 'bank_details').slice(0, 1000);
+    if (checkout.cardPayments && !genieConfigured()) errors.push('Card payments need the Genie API key first. See the note below.');
+    if (errors.length === 0) return (await save('checkout', checkout), done());
+  }
+  if (action === 'shipping') {
+    const shipping = parseMoney(text(form, 'shipping'));
+    const low = Number(text(form, 'low'));
+    if (shipping === null) errors.push('The delivery charge is not a number.');
+    if (!Number.isInteger(low) || low < 0) errors.push('The low stock level must be a whole number.');
+    if (errors.length === 0) {
+      Object.assign(checkout, { shippingCents: shipping, lowStockLevel: low });
+      return (await save('checkout', checkout), done());
+    }
+  }
+  if (action === 'notifications') {
+    checkout.orderEmail = text(form, 'order_email');
+    return (await save('checkout', checkout), done());
+  }
+  if (action === 'password') {
+    const row = await first<{ password_hash: string }>('SELECT password_hash FROM admin_users WHERE id = ?', admin.id);
+    const next = text(form, 'new');
+    if (!row || !(await verifyPassword(String(form.get('current') ?? ''), row.password_hash))) errors.push('The current password is not correct.');
+    else if (next.length < 12) errors.push('The new password must have 12 characters or more.');
+    else {
+      await run('UPDATE admin_users SET password_hash = ? WHERE id = ?', await hashPassword(next), admin.id);
+      // All other sessions of this user stop.
+      await run('DELETE FROM admin_sessions WHERE admin_user_id = ? AND id NOT IN (SELECT id FROM admin_sessions WHERE admin_user_id = ? ORDER BY created_at DESC LIMIT 1)', admin.id, admin.id);
+      return done();
+    }
+  }
+  if (action === 'add-user' || action === 'remove-user') {
+    if (!isOwner) errors.push('Only an owner can change the team.');
+    else if (action === 'add-user') {
+      const email = text(form, 'email').toLowerCase();
+      const password = text(form, 'password');
+      if (!text(form, 'name') || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) errors.push('Give a name and a correct email.');
+      else if (password.length < 12) errors.push('The password must have 12 characters or more.');
+      else if (await first('SELECT 1 FROM admin_users WHERE email = ?', email)) errors.push('A user with this email exists.');
+      else {
+        await run('INSERT INTO admin_users (email, name, role, password_hash) VALUES (?, ?, ?, ?)', email, text(form, 'name'), text(form, 'role') === 'owner' ? 'owner' : 'staff', await hashPassword(password));
+        return done();
+      }
+    } else {
+      const userId = Number(text(form, 'id'));
+      if (userId === admin.id) errors.push('You cannot remove your own account.');
+      else return (await run('DELETE FROM admin_users WHERE id = ?', userId), done());
+    }
+  }
+}
+
+const team = tab === 'team' ? await all<{ id: number; name: string; email: string; role: string; created_at: string }>('SELECT id, name, email, role, created_at FROM admin_users ORDER BY created_at') : [];
+---
+
+<Admin title="Settings" section="settings" crumbs={[{ label: 'Settings' }]} description="Manage your store details, checkout and team preferences.">
+  <Fragment slot="actions">
+    {['general', 'payments', 'shipping', 'notifications'].includes(tab) && (
+      <>
+        <a class="abtn" href={`?tab=${tab}`}>Discard</a>
+        <button class="abtn abtn--primary" type="submit" form="settings">Save changes</button>
+      </>
+    )}
+  </Fragment>
+
+  {params.get('saved') && errors.length === 0 && <p class="flash">The changes are saved.</p>}
+  {errors.length > 0 && <div class="flash flash--error">{errors.map((error) => <p>{error}</p>)}</div>}
+
+  <Tabs
+    class="subtabs"
+    current={tab}
+    tabs={[
+      { key: 'general', label: 'General' },
+      { key: 'payments', label: 'Payments' },
+      { key: 'shipping', label: 'Shipping & delivery' },
+      { key: 'team', label: 'Team & access' },
+      { key: 'notifications', label: 'Notifications' },
+    ]}
+  />
+
+  {
+    tab === 'general' && (
+      <form id="settings" method="post" class="stack" style="max-width:736px">
+        <input type="hidden" name="_action" value="general" />
+        <section class="card card--pad stack">
+          <h2 class="card__title">Store details</h2>
+          <div class="field-row">
+            <label class="field"><span>Contact email</span><input type="email" name="email" value={store.email} required /></label>
+            <label class="field"><span>Phone number</span><input name="phone" value={store.phoneDisplay} required /></label>
+          </div>
+          <div class="field-row">
+            <label class="field"><span>WhatsApp number</span><input name="whatsapp" value={store.whatsapp} required /><small>With the country code, digits only.</small></label>
+            <label class="field"><span>Location</span><input name="address" value={store.address} /></label>
+          </div>
+          <label class="field"><span>Opening hours</span><input name="hours" value={store.hours} /></label>
+        </section>
+        <section class="card card--pad stack">
+          <h2 class="card__title">Social links</h2>
+          <label class="field"><span>Facebook</span><input type="url" name="facebook" value={store.facebook} placeholder="https://www.facebook.com/..." /></label>
+          <label class="field"><span>Instagram</span><input type="url" name="instagram" value={store.instagram} placeholder="https://www.instagram.com/..." /></label>
+          <label class="field"><span>TikTok</span><input type="url" name="tiktok" value={store.tiktok} placeholder="https://www.tiktok.com/..." /></label>
+        </section>
+        <section class="card card--pad stack">
+          <h2 class="card__title">Regional settings</h2>
+          <div class="kv"><span>Store currency</span><strong>Sri Lankan Rupee (LKR)</strong></div>
+          <div class="kv"><span>Time zone</span><strong>Asia/Colombo (UTC+5:30)</strong></div>
+          <div class="kv"><span>Default language</span><strong>English</strong></div>
+        </section>
+      </form>
+    )
+  }
+
+  {
+    tab === 'payments' && (
+      <form id="settings" method="post" class="stack" style="max-width:736px">
+        <input type="hidden" name="_action" value="payments" />
+        <section class="card card--pad stack">
+          <h2 class="card__title">Payment methods</h2>
+          <label class="check"><input type="checkbox" name="cod" checked={checkout.cashOnDelivery} /> Cash on delivery</label>
+          <label class="check"><input type="checkbox" name="card" checked={Boolean(checkout.cardPayments)} disabled={!genieConfigured()} /> Card payments (Dialog Pay Business / Genie)</label>
+          <div class="kv">
+            <span>Genie connection</span>
+            {genieConfigured() ? <span class="badge">Connected · {genieMode() === 'production' ? 'Live' : 'Sandbox (test)'}</span> : <span class="badge">Not connected</span>}
+          </div>
+          {
+            !genieConfigured() && (
+              <p class="note">
+                To connect Genie, a developer sets the API key from the "Connect" menu of the Genie dashboard as the secret GENIE_API_KEY
+                (npx wrangler secret put GENIE_API_KEY), then sets GENIE_MODE to "production" in wrangler.jsonc and deploys.
+              </p>
+            )
+          }
+          {genieConfigured() && genieMode() !== 'production' && <p class="note">Sandbox mode: customers cannot pay real money. Do not turn on card payments for customers in this mode.</p>}
+          <div class="kv"><span>Mintpay</span><span class="badge">Not connected</span></div>
+        </section>
+        <section class="card card--pad stack">
+          <h2 class="card__title">Bank transfer</h2>
+          <label class="field">
+            <span>Bank account details</span>
+            <textarea name="bank_details" rows="4" maxlength="1000" placeholder={'Bank: ...\nBranch: ...\nAccount name: ...\nAccount number: ...'}>{checkout.bankDetails ?? ''}</textarea>
+            <small>The customer sees this text after the order. Leave it empty to hide bank transfer at checkout.</small>
+          </label>
+        </section>
+      </form>
+    )
+  }
+
+  {
+    tab === 'shipping' && (
+      <form id="settings" method="post" class="stack" style="max-width:736px">
+        <input type="hidden" name="_action" value="shipping" />
+        <section class="card card--pad stack">
+          <h2 class="card__title">Delivery</h2>
+          <label class="field"><span>Delivery charge (LKR)</span><input name="shipping" value={money(checkout.shippingCents)} inputmode="decimal" required /><small>For each order, islandwide.</small></label>
+          <p class="note">Free delivery over an order value is a promotion. <a class="link" href="/admin/promotions/">Open Promotions</a></p>
+        </section>
+        <section class="card card--pad stack">
+          <h2 class="card__title">Stock</h2>
+          <label class="field"><span>Low stock level</span><input type="number" name="low" value={checkout.lowStockLevel} min="0" required /><small>A variant is "low" when this number or fewer are available.</small></label>
+        </section>
+      </form>
+    )
+  }
+
+  {
+    tab === 'notifications' && (
+      <form id="settings" method="post" class="stack" style="max-width:736px">
+        <input type="hidden" name="_action" value="notifications" />
+        <section class="card card--pad stack">
+          <h2 class="card__title">Order notifications</h2>
+          <label class="field"><span>Send new order alerts to</span><input type="email" name="order_email" value={checkout.orderEmail} /></label>
+          <p class="note">Email is not connected yet: no messages are sent. The address is kept for when an email service is added.</p>
+        </section>
+      </form>
+    )
+  }
+
+  {
+    tab === 'team' && (
+      <div class="stack" style="max-width:736px">
+        <section class="card">
+          <div class="card--pad"><h2 class="card__title">Team</h2></div>
+          <table class="table">
+            <thead><tr><th>Name</th><th>Role</th><th>Added</th><th></th></tr></thead>
+            <tbody>
+              {team.map((user) => (
+                <tr>
+                  <td><strong>{user.name}</strong><span class="sub">{user.email}</span></td>
+                  <td>{user.role === 'owner' ? 'Owner' : 'Staff'}</td>
+                  <td>{dateText(user.created_at)}</td>
+                  <td class="num">
+                    {isOwner && user.id !== admin.id && (
+                      <form method="post" data-confirm={`Remove ${user.name}?`}>
+                        <input type="hidden" name="id" value={user.id} />
+                        <button class="abtn abtn--sm abtn--danger" name="_action" value="remove-user">Remove</button>
+                      </form>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+
+        {isOwner && (
+          <form method="post" class="card card--pad stack" autocomplete="off">
+            <h2 class="card__title">Add a team member</h2>
+            <div class="field-row">
+              <label class="field"><span>Name</span><input name="name" required /></label>
+              <label class="field"><span>Email</span><input type="email" name="email" required /></label>
+            </div>
+            <div class="field-row">
+              <label class="field"><span>Password</span><input type="password" name="password" minlength="12" required autocomplete="new-password" /><small>12 characters minimum. Give it to the person in a safe way.</small></label>
+              <label class="field"><span>Role</span><select name="role"><option value="staff">Staff</option><option value="owner">Owner: can also change the team</option></select></label>
+            </div>
+            <button class="abtn" name="_action" value="add-user" style="justify-self:start">Add team member</button>
+          </form>
+        )}
+
+        <form method="post" class="card card--pad stack">
+          <h2 class="card__title">Change your password</h2>
+          <div class="field-row">
+            <label class="field"><span>Current password</span><input type="password" name="current" required autocomplete="current-password" /></label>
+            <label class="field"><span>New password</span><input type="password" name="new" minlength="12" required autocomplete="new-password" /></label>
+          </div>
+          <button class="abtn" name="_action" value="password" style="justify-self:start">Change password</button>
+        </form>
+      </div>
+    )
+  }
+</Admin>

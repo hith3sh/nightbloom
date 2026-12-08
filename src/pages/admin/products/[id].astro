@@ -1,0 +1,495 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import { all, first, run, batch, stmt, now, marks } from '../../../lib/db';
+import { text, flag } from '../../../lib/admin';
+import { money, parseMoney, slugify, mediaUrl, dateTimeText } from '../../../lib/format';
+
+const isNew = Astro.params.id === 'new';
+const id = isNew ? 0 : Number(Astro.params.id);
+
+interface Variant { id: number; sku: string; colour_name: string; colour_hex: string; size: string; on_hand: number; committed: number }
+interface Photo { image_key: string; alt: string }
+
+const existing = isNew
+  ? null
+  : await first<{
+      id: number; slug: string; name: string; description: string; price_cents: number; compare_at_cents: number | null;
+      status: string; product_type: string; vendor: string; tags: string; is_new: number; is_trending: number;
+      seo_title: string; seo_description: string; updated_at: string;
+    }>('SELECT * FROM products WHERE id = ?', id);
+if (!isNew && !existing) return Astro.redirect('/admin/products/');
+
+const collections = await all<{ id: number; name: string; kind: string }>('SELECT id, name, kind FROM collections ORDER BY position, name');
+
+let v = {
+  name: existing?.name ?? '',
+  description: existing?.description ?? '',
+  price: existing ? money(existing.price_cents) : '',
+  compareAt: existing?.compare_at_cents ? money(existing.compare_at_cents) : '',
+  status: existing?.status ?? 'draft',
+  productType: existing?.product_type ?? '',
+  vendor: existing?.vendor ?? 'Nightbloom',
+  tags: existing?.tags ?? '',
+  isNew: existing?.is_new ?? 1,
+  isTrending: existing?.is_trending ?? 0,
+  seoTitle: existing?.seo_title ?? '',
+  seoDescription: existing?.seo_description ?? '',
+  slug: existing?.slug ?? '',
+};
+let variants = isNew
+  ? []
+  : await all<Variant>('SELECT id, sku, colour_name, colour_hex, size, on_hand, committed FROM variants WHERE product_id = ? ORDER BY position, id', id);
+let photos = isNew ? [] : await all<Photo>('SELECT image_key, alt FROM product_images WHERE product_id = ? ORDER BY position, id', id);
+let chosen = new Set(
+  isNew ? [] : (await all<{ collection_id: number }>('SELECT collection_id FROM product_collections WHERE product_id = ?', id)).map((row) => row.collection_id),
+);
+
+const errors: string[] = [];
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+
+  if (text(form, '_action') === 'delete' && existing) {
+    await run('DELETE FROM products WHERE id = ?', id);
+    return Astro.redirect('/admin/products/?deleted=1');
+  }
+
+  v = {
+    name: text(form, 'name'),
+    description: text(form, 'description').replace(/\r\n/g, '\n'),
+    price: text(form, 'price'),
+    compareAt: text(form, 'compare_at'),
+    status: text(form, 'status'),
+    productType: text(form, 'product_type'),
+    vendor: text(form, 'vendor'),
+    tags: text(form, 'tags'),
+    isNew: flag(form, 'is_new'),
+    isTrending: flag(form, 'is_trending'),
+    seoTitle: text(form, 'seo_title'),
+    seoDescription: text(form, 'seo_description'),
+    slug: slugify(text(form, 'slug') || text(form, 'name')),
+  };
+  const list = (key: string) => form.getAll(key).map((value) => String(value).trim());
+  const [vIds, vColours, vHexes, vSizes, vSkus, vStock] = ['v_id', 'v_colour', 'v_hex', 'v_size', 'v_sku', 'v_on_hand'].map(list);
+  const known = new Map(variants.map((variant) => [variant.id, variant]));
+  variants = vIds
+    .map((value, index) => ({
+      id: Number(value) || 0,
+      sku: vSkus[index] ?? '',
+      colour_name: vColours[index] ?? '',
+      colour_hex: /^#[0-9a-f]{6}$/i.test(vHexes[index] ?? '') ? vHexes[index] : '',
+      size: vSizes[index] ?? '',
+      on_hand: Math.max(0, Math.floor(Number(vStock[index]) || 0)),
+      committed: known.get(Number(value))?.committed ?? 0,
+    }))
+    // An empty new row is ignored.
+    .filter((variant) => variant.id || variant.colour_name || variant.size || variant.sku);
+  const keys = list('image_key');
+  const alts = list('image_alt');
+  photos = keys.filter((key) => /^[\w\-/]+\.\w+$/.test(key)).map((key, index) => ({ image_key: key, alt: alts[index] ?? '' }));
+  chosen = new Set(list('collections').map(Number).filter(Boolean));
+
+  const price = parseMoney(v.price);
+  const compareAt = v.compareAt ? parseMoney(v.compareAt) : null;
+  if (!v.name) errors.push('Give the product a name.');
+  if (price === null) errors.push('Give a price, for example 3200 or 3,200.00.');
+  if (v.compareAt && compareAt === null) errors.push('The compare-at price is not a number.');
+  if (compareAt !== null && price !== null && compareAt <= price) errors.push('The compare-at price must be more than the price.');
+  if (!['active', 'draft', 'archived'].includes(v.status)) errors.push('Select a status.');
+  if (!v.slug) errors.push('Give the product a URL.');
+  if (variants.length === 0) errors.push('Add one variant or more. A product without sizes needs one variant with empty colour and size.');
+  if (variants.some((variant) => variant.id && !known.has(variant.id))) errors.push('A variant does not belong to this product. Load the page again.');
+  if (variants.some((variant) => variant.on_hand < variant.committed)) {
+    errors.push('The stock on hand cannot be less than the units in open orders.');
+  }
+
+  if (errors.length === 0) {
+    const clash = await first('SELECT 1 FROM products WHERE slug = ? AND id <> ?', v.slug, id);
+    if (clash) errors.push(`The URL /products/${v.slug}/ belongs to a different product.`);
+
+    // Variants without a SKU get the next free number.
+    const max = await first<{ n: number | null }>("SELECT MAX(CAST(SUBSTR(sku, 4) AS INTEGER)) AS n FROM variants WHERE sku LIKE 'NB-%'");
+    let next = Math.max(max?.n ?? 100, 100) + 1;
+    for (const variant of variants) if (!variant.sku) variant.sku = `NB-${next++}`;
+    const skus = variants.map((variant) => variant.sku);
+    if (new Set(skus).size !== skus.length) errors.push('Two variants have the same SKU.');
+    else {
+      const taken = await first<{ sku: string }>(`SELECT sku FROM variants WHERE sku IN (${marks(skus)}) AND product_id <> ?`, ...skus, id);
+      if (taken) errors.push(`The SKU ${taken.sku} belongs to a different product.`);
+    }
+  }
+
+  if (errors.length === 0) {
+    let productId = id;
+    const fields = [
+      v.slug, v.name, v.description, price!, compareAt, v.status, v.productType, v.vendor, v.tags, v.isNew, v.isTrending, v.seoTitle, v.seoDescription, now(),
+    ];
+    if (isNew) {
+      const created = await run(
+        `INSERT INTO products (slug, name, description, price_cents, compare_at_cents, status, product_type, vendor, tags, is_new, is_trending, seo_title, seo_description, updated_at)
+         VALUES (${marks(fields)})`,
+        ...fields,
+      );
+      productId = created.meta.last_row_id;
+    } else {
+      await run(
+        `UPDATE products SET slug = ?, name = ?, description = ?, price_cents = ?, compare_at_cents = ?, status = ?, product_type = ?, vendor = ?,
+           tags = ?, is_new = ?, is_trending = ?, seo_title = ?, seo_description = ?, updated_at = ? WHERE id = ?`,
+        ...fields,
+        id,
+      );
+    }
+    const kept = variants.filter((variant) => variant.id).map((variant) => variant.id);
+    await batch([
+      kept.length
+        ? stmt(`DELETE FROM variants WHERE product_id = ? AND id NOT IN (${marks(kept)})`, productId, ...kept)
+        : stmt('DELETE FROM variants WHERE product_id = ?', productId),
+      ...variants.map((variant, position) =>
+        variant.id
+          ? stmt(
+              'UPDATE variants SET sku = ?, colour_name = ?, colour_hex = ?, size = ?, on_hand = ?, position = ? WHERE id = ? AND product_id = ?',
+              variant.sku, variant.colour_name, variant.colour_hex, variant.size, variant.on_hand, position, variant.id, productId,
+            )
+          : stmt(
+              'INSERT INTO variants (product_id, sku, colour_name, colour_hex, size, on_hand, position) VALUES (?, ?, ?, ?, ?, ?, ?)',
+              productId, variant.sku, variant.colour_name, variant.colour_hex, variant.size, variant.on_hand, position,
+            ),
+      ),
+      stmt('DELETE FROM product_images WHERE product_id = ?', productId),
+      ...photos.map((photo, position) =>
+        stmt('INSERT INTO product_images (product_id, image_key, alt, position) VALUES (?, ?, ?, ?)', productId, photo.image_key, photo.alt, position),
+      ),
+      stmt('DELETE FROM product_collections WHERE product_id = ?', productId),
+      ...[...chosen].map((collectionId) =>
+        stmt('INSERT OR IGNORE INTO product_collections (product_id, collection_id) SELECT ?, id FROM collections WHERE id = ?', productId, collectionId),
+      ),
+    ]);
+    return Astro.redirect(`/admin/products/${productId}/?saved=1`);
+  }
+}
+
+const title = isNew ? 'Add product' : 'Edit product';
+---
+
+<Admin
+  title={title}
+  section="products"
+  crumbs={[{ label: 'Products', href: '/admin/products/' }, { label: title }]}
+  description={existing?.name}
+>
+  <Fragment slot="actions">
+    <a class="abtn" href={isNew ? '/admin/products/' : `/admin/products/${id}/`}>Discard</a>
+    <button class="abtn abtn--primary" type="submit" form="product">Save product</button>
+  </Fragment>
+
+  {Astro.url.searchParams.get('saved') && errors.length === 0 && <p class="flash">The product is saved.</p>}
+  {errors.length > 0 && <div class="flash flash--error">{errors.map((error) => <p>{error}</p>)}</div>}
+
+  <form id="product" method="post" class="cols">
+    <div class="stack">
+      <section class="card card--pad stack">
+        <h2 class="card__title">General information</h2>
+        <label class="field">
+          <span>Product name</span>
+          <input name="name" value={v.name} required maxlength="200" />
+        </label>
+        <label class="field">
+          <span>Description</span>
+          <textarea name="description" rows="7">{v.description}</textarea>
+          <small>Leave an empty line between paragraphs.</small>
+        </label>
+      </section>
+
+      <section class="card card--pad stack">
+        <div class="card__head" style="margin:0">
+          <h2 class="card__title">Product media</h2>
+          <label class="link" style="cursor:pointer">
+            Add media
+            <input class="sr-only" type="file" accept="image/*" multiple data-media-input />
+          </label>
+        </div>
+        <ul class="media" data-media>
+          {
+            photos.map((photo) => (
+              <li class="media__item">
+                <img src={mediaUrl(photo.image_key, true)} alt="" loading="lazy" />
+                <input type="hidden" name="image_key" value={photo.image_key} />
+                <input name="image_alt" value={photo.alt} placeholder="Describe the photo" aria-label="Photo description" />
+                <div class="media__tools">
+                  <button type="button" data-move="-1" aria-label="Move the photo up">←</button>
+                  <button type="button" data-move="1" aria-label="Move the photo down">→</button>
+                  <button type="button" data-remove aria-label="Remove the photo">Remove</button>
+                </div>
+              </li>
+            ))
+          }
+        </ul>
+        <p class="note" data-media-status>Use the arrows to reorder · The first image appears on the storefront card.</p>
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Pricing</h2>
+        <div class="field-row">
+          <label class="field">
+            <span>Price (LKR)</span>
+            <input name="price" value={v.price} inputmode="decimal" required />
+          </label>
+          <label class="field">
+            <span>Compare-at price (LKR)</span>
+            <input name="compare_at" value={v.compareAt} inputmode="decimal" />
+            <small>The old price, shown with a line through it. This puts the product in Sale.</small>
+          </label>
+        </div>
+      </section>
+
+      <section class="card card--pad stack">
+        <div class="card__head" style="margin:0">
+          <h2 class="card__title">Variants</h2>
+          <button class="link" type="button" data-add-variant style="border:0;background:none;cursor:pointer">Add variant</button>
+        </div>
+        <div style="overflow-x:auto">
+          <table class="vtable">
+            <thead>
+              <tr><th>Colour</th><th>Swatch</th><th>Size</th><th>SKU</th><th>On hand</th><th>Available</th><th></th></tr>
+            </thead>
+            <tbody data-variants>
+              {
+                variants.map((variant) => (
+                  <tr>
+                    <td><input type="hidden" name="v_id" value={variant.id} /><input name="v_colour" value={variant.colour_name} aria-label="Colour" /></td>
+                    <td><input type="color" name="v_hex" value={variant.colour_hex || '#111111'} aria-label="Colour swatch" /></td>
+                    <td><input name="v_size" value={variant.size} size="5" aria-label="Size" /></td>
+                    <td><input name="v_sku" value={variant.sku} size="9" placeholder="Automatic" aria-label="SKU" /></td>
+                    <td><input type="number" name="v_on_hand" value={variant.on_hand} min="0" aria-label="Units on hand" /></td>
+                    <td>{variant.on_hand - variant.committed} available</td>
+                    <td><button type="button" data-remove-variant aria-label="Remove the variant">×</button></td>
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+        <p class="note">Each row is one colour and size. A customer cannot order a variant with 0 available.</p>
+        <template data-variant-template>
+          <tr>
+            <td><input type="hidden" name="v_id" value="" /><input name="v_colour" aria-label="Colour" /></td>
+            <td><input type="color" name="v_hex" value="#111111" aria-label="Colour swatch" /></td>
+            <td><input name="v_size" size="5" aria-label="Size" /></td>
+            <td><input name="v_sku" size="9" placeholder="Automatic" aria-label="SKU" /></td>
+            <td><input type="number" name="v_on_hand" value="0" min="0" aria-label="Units on hand" /></td>
+            <td>New</td>
+            <td><button type="button" data-remove-variant aria-label="Remove the variant">×</button></td>
+          </tr>
+        </template>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card card--pad stack">
+        <h2 class="card__title">Status</h2>
+        <label class="field">
+          <span>Product status</span>
+          <select name="status">
+            <option value="active" selected={v.status === 'active'}>Active</option>
+            <option value="draft" selected={v.status === 'draft'}>Draft</option>
+            <option value="archived" selected={v.status === 'archived'}>Archived</option>
+          </select>
+          <small>Only active products show on the storefront.</small>
+        </label>
+        {existing && <p class="note">Last saved {dateTimeText(existing.updated_at)}</p>}
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Organization</h2>
+        <label class="field"><span>Product type</span><input name="product_type" value={v.productType} /></label>
+        <fieldset class="field" style="border:0;padding:0;margin:0">
+          <span>Collections</span>
+          {
+            collections.filter((collection) => collection.kind === 'manual').map((collection) => (
+              <label class="check">
+                <input type="checkbox" name="collections" value={collection.id} checked={chosen.has(collection.id)} />
+                {collection.name}
+              </label>
+            ))
+          }
+          <small>New Release and Sale fill automatically.</small>
+        </fieldset>
+        <label class="field"><span>Vendor</span><input name="vendor" value={v.vendor} /></label>
+        <label class="field"><span>Tags</span><input name="tags" value={v.tags} placeholder="lace, gift" /><small>Separate tags with a comma.</small></label>
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Storefront visibility</h2>
+        <label class="check"><input type="checkbox" name="is_new" checked={Boolean(v.isNew)} /> Show in New Release, with the "New Arrival" label</label>
+        <label class="check"><input type="checkbox" name="is_trending" checked={Boolean(v.isTrending)} /> Show the "Trending" label</label>
+        {existing && <a class="abtn" href={`/products/${existing.slug}/`} target="_blank" rel="noopener">Preview product</a>}
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Search engine listing</h2>
+        <label class="field"><span>Page title</span><input name="seo_title" value={v.seoTitle} placeholder={v.name} maxlength="70" /></label>
+        <label class="field"><span>Description</span><textarea name="seo_description" rows="3" maxlength="170" style="min-height:80px">{v.seoDescription}</textarea></label>
+        <label class="field">
+          <span>URL</span>
+          <input name="slug" value={v.slug} placeholder="Made from the name" />
+          <small>/products/{v.slug || '...'}/ · Links to the old URL stop when you change it.</small>
+        </label>
+      </section>
+    </div>
+  </form>
+
+  {
+    existing && (
+      <form method="post" data-confirm="Delete this product? This cannot be undone.">
+        <input type="hidden" name="_action" value="delete" />
+        <button class="abtn abtn--danger" type="submit">Delete product</button>
+      </form>
+    )
+  }
+</Admin>
+
+<style>
+  .media {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 12px;
+  }
+
+  .media__item {
+    display: grid;
+    gap: 6px;
+  }
+
+  .media__item img {
+    width: 100%;
+    aspect-ratio: 165 / 130;
+    border-radius: 8px;
+    background: var(--a-grey-bg);
+    object-fit: cover;
+  }
+
+  .media__item input:not([type='hidden']) {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--a-line);
+    border-radius: 6px;
+    font-size: 12px;
+  }
+
+  .media__tools {
+    display: flex;
+    gap: 6px;
+  }
+
+  .media__tools button,
+  .vtable button {
+    padding: 2px 8px;
+    border: 1px solid var(--a-line);
+    border-radius: 6px;
+    background: var(--a-card);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .vtable {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .vtable th {
+    padding: 0 6px 8px 0;
+    color: var(--a-muted);
+    font-size: 12px;
+    text-align: left;
+  }
+
+  .vtable td {
+    padding: 4px 6px 4px 0;
+    white-space: nowrap;
+  }
+
+  .vtable input:not([type='hidden'], [type='color']) {
+    width: 100%;
+    min-width: 64px;
+    height: 36px;
+    padding: 0 8px;
+    border: 1px solid var(--a-line);
+    border-radius: 6px;
+  }
+
+  .vtable input[type='color'] {
+    width: 40px;
+    height: 36px;
+    padding: 2px;
+    border: 1px solid var(--a-line);
+    border-radius: 6px;
+    background: none;
+  }
+</style>
+
+<script>
+  import { uploadPhoto } from '../../../scripts/admin-upload';
+
+  const media = document.querySelector<HTMLElement>('[data-media]')!;
+  const status = document.querySelector<HTMLElement>('[data-media-status]')!;
+
+  function addPhoto(key: string, url: string) {
+    const item = document.createElement('li');
+    item.className = 'media__item';
+    item.innerHTML = `<img alt="" /><input type="hidden" name="image_key" />
+      <input name="image_alt" placeholder="Describe the photo" aria-label="Photo description" />
+      <div class="media__tools"><button type="button" data-move="-1" aria-label="Move the photo up">←</button>
+      <button type="button" data-move="1" aria-label="Move the photo down">→</button>
+      <button type="button" data-remove aria-label="Remove the photo">Remove</button></div>`;
+    item.querySelector('img')!.src = url;
+    item.querySelector<HTMLInputElement>('input[type="hidden"]')!.value = key;
+    media.appendChild(item);
+  }
+
+  document.querySelector<HTMLInputElement>('[data-media-input]')!.addEventListener('change', async (event) => {
+    const input = event.target as HTMLInputElement;
+    const files = [...(input.files ?? [])];
+    let done = 0;
+    for (const file of files) {
+      status.textContent = `Uploading ${done + 1} of ${files.length}...`;
+      try {
+        const { key, url } = await uploadPhoto(file);
+        addPhoto(key, url);
+        done++;
+      } catch (error) {
+        status.textContent = `${file.name}: ${error instanceof Error ? error.message : 'The upload failed.'}`;
+        input.value = '';
+        return;
+      }
+    }
+    status.textContent = `${done} uploaded. Save the product to keep the photos.`;
+    input.value = '';
+  });
+
+  media.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest('button');
+    const item = button?.closest('li');
+    if (!button || !item) return;
+    if (button.hasAttribute('data-remove')) item.remove();
+    else if (button.dataset.move === '-1') item.previousElementSibling && media.insertBefore(item, item.previousElementSibling);
+    else if (item.nextElementSibling) media.insertBefore(item.nextElementSibling, item);
+  });
+
+  const rows = document.querySelector<HTMLElement>('[data-variants]')!;
+  const template = document.querySelector<HTMLTemplateElement>('[data-variant-template]')!;
+  document.querySelector('[data-add-variant]')!.addEventListener('click', () => {
+    const row = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    // The new row starts with the colour of the last row, because sizes of one colour are added together.
+    const last = rows.lastElementChild;
+    if (last) {
+      row.querySelector<HTMLInputElement>('[name="v_colour"]')!.value = last.querySelector<HTMLInputElement>('[name="v_colour"]')!.value;
+      row.querySelector<HTMLInputElement>('[name="v_hex"]')!.value = last.querySelector<HTMLInputElement>('[name="v_hex"]')!.value;
+    }
+    rows.appendChild(row);
+    row.querySelector<HTMLInputElement>('[name="v_size"]')!.focus();
+  });
+  rows.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest('[data-remove-variant]');
+    if (button) button.closest('tr')!.remove();
+  });
+</script>

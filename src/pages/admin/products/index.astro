@@ -1,0 +1,135 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import Badge from '../../../components/admin/Badge.astro';
+import Pager from '../../../components/admin/Pager.astro';
+import Tabs from '../../../components/admin/Tabs.astro';
+import { all, first } from '../../../lib/db';
+import { csv, paging } from '../../../lib/admin';
+import { money, mediaUrl } from '../../../lib/format';
+
+const params = Astro.url.searchParams;
+const tab = params.get('tab') ?? 'all';
+const search = (params.get('q') ?? '').trim();
+const sort = params.get('sort') ?? 'newest';
+
+const stock = '(SELECT COALESCE(SUM(on_hand - committed), 0) FROM variants WHERE product_id = p.id)';
+const where: string[] = [];
+const args: (string | number)[] = [];
+if (tab === 'active') where.push("p.status = 'active'");
+else if (tab === 'draft') where.push("p.status = 'draft'");
+else if (tab === 'archived') where.push("p.status = 'archived'");
+else if (tab === 'out') where.push(`p.status <> 'archived' AND ${stock} <= 0`);
+else where.push("p.status <> 'archived'");
+if (search) {
+  where.push("(p.name LIKE ? OR p.tags LIKE ? OR EXISTS (SELECT 1 FROM variants WHERE product_id = p.id AND sku LIKE ?))");
+  args.push(`%${search}%`, `%${search}%`, `%${search}%`);
+}
+const order =
+  { newest: 'p.created_at DESC, p.id DESC', name: 'p.name', price_low: 'p.price_cents', price_high: 'p.price_cents DESC', stock: 'stock' }[sort] ??
+  'p.created_at DESC, p.id DESC';
+
+const select = `SELECT p.id, p.name, p.status, p.price_cents, p.product_type, ${stock} AS stock,
+  (SELECT COUNT(*) FROM variants WHERE product_id = p.id) AS variants,
+  (SELECT image_key FROM product_images WHERE product_id = p.id ORDER BY position LIMIT 1) AS image_key,
+  (SELECT c.name FROM product_collections pc JOIN collections c ON c.id = pc.collection_id WHERE pc.product_id = p.id ORDER BY c.position LIMIT 1) AS collection
+  FROM products p WHERE ${where.join(' AND ')} ORDER BY ${order}`;
+type Row = { id: number; name: string; status: string; price_cents: number; product_type: string; stock: number; variants: number; image_key: string | null; collection: string | null };
+
+if (params.get('export') === 'csv') {
+  const rows = await all<Row>(select, ...args);
+  return csv(
+    'nightbloom-products.csv',
+    ['Product', 'Status', 'Category', 'Variants', 'In stock', 'Price (LKR)'],
+    rows.map((row) => [row.name, row.status, row.collection ?? '', row.variants, row.stock, (row.price_cents / 100).toFixed(2)]),
+  );
+}
+
+const counts = (await first<{ total: number; active: number; draft: number; archived: number; out: number; month: number }>(
+  `SELECT SUM(status <> 'archived') AS total, SUM(status = 'active') AS active, SUM(status = 'draft') AS draft,
+     SUM(status = 'archived') AS archived, SUM(status <> 'archived' AND ${stock} <= 0) AS out,
+     SUM(created_at >= ?) AS month FROM products p`,
+  new Date(Date.now() - 30 * 86_400_000).toISOString(),
+))!;
+const total = (await first<{ n: number }>(`SELECT COUNT(*) AS n FROM products p WHERE ${where.join(' AND ')}`, ...args))!.n;
+const page = paging(Astro.url, total);
+const rows = await all<Row>(`${select} LIMIT ? OFFSET ?`, ...args, page.size, page.offset);
+const n = (value: number | null) => value ?? 0;
+---
+
+<Admin title="Products" section="products" crumbs={[{ label: 'Products' }]} description="Manage your catalog, variants and storefront availability.">
+  <Fragment slot="actions">
+    <a class="abtn" href={`?tab=${tab}&q=${encodeURIComponent(search)}&export=csv`}>Export</a>
+    <a class="abtn abtn--primary" href="/admin/products/new/">Add product</a>
+  </Fragment>
+
+  {params.get('deleted') && <p class="flash">The product was deleted.</p>}
+
+  <div class="metrics">
+    <div class="metric">
+      <p class="metric__label">Total products</p>
+      <p class="metric__value">{n(counts.total)} {n(counts.month) > 0 && <span class="metric__note">+{counts.month} this month</span>}</p>
+    </div>
+    <div class="metric"><p class="metric__label">Active products</p><p class="metric__value">{n(counts.active)}</p></div>
+    <div class="metric"><p class="metric__label">Out of stock products</p><p class="metric__value">{n(counts.out)}</p></div>
+    <div class="metric"><p class="metric__label">Archived</p><p class="metric__value">{n(counts.archived)}</p></div>
+  </div>
+
+  <section class="card">
+    <Tabs
+      current={tab}
+      tabs={[
+        { key: 'all', label: 'All products', count: n(counts.total) },
+        { key: 'active', label: 'Active', count: n(counts.active) },
+        { key: 'draft', label: 'Draft', count: n(counts.draft) },
+        { key: 'out', label: 'Out of stock', count: n(counts.out) },
+        { key: 'archived', label: 'Archived', count: n(counts.archived) },
+      ]}
+    />
+    <form class="toolbar">
+      {tab !== 'all' && <input type="hidden" name="tab" value={tab} />}
+      <input type="search" name="q" value={search} placeholder="Search products..." aria-label="Search products" />
+      <select name="sort" aria-label="Sort" onchange="this.form.submit()">
+        <option value="newest" selected={sort === 'newest'}>Sort: Newest</option>
+        <option value="name" selected={sort === 'name'}>Sort: Name</option>
+        <option value="price_low" selected={sort === 'price_low'}>Sort: Price, low to high</option>
+        <option value="price_high" selected={sort === 'price_high'}>Sort: Price, high to low</option>
+        <option value="stock" selected={sort === 'stock'}>Sort: Stock, low to high</option>
+      </select>
+      <button class="abtn" type="submit">Filter</button>
+    </form>
+
+    {
+      rows.length === 0 ? (
+        <p class="empty">No products found.</p>
+      ) : (
+        <table class="table">
+          <thead>
+            <tr><th>Product</th><th>Status</th><th>Stock</th><th>Category</th><th class="num">Price (LKR)</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr>
+                <td>
+                  <div class="cell-product">
+                    {row.image_key ? <img class="thumb" src={mediaUrl(row.image_key, true)} alt="" loading="lazy" /> : <span class="thumb" />}
+                    <div>
+                      <a class="table__main" href={`/admin/products/${row.id}/`}>{row.name}</a>
+                      <span class="sub">Product NB-P{row.id} · {row.variants} {row.variants === 1 ? 'variant' : 'variants'}</span>
+                    </div>
+                  </div>
+                </td>
+                <td><Badge status={row.status} /></td>
+                <td>{row.stock <= 0 ? <Badge status="out" label="Out of stock" tone="red" /> : `${row.stock} in stock`}</td>
+                <td>{row.collection ?? row.product_type}</td>
+                <td class="num">{money(row.price_cents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )
+    }
+    <Pager page={page} />
+  </section>
+
+  <p class="note">All prices in LKR.</p>
+</Admin>

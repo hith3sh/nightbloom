@@ -1,8 +1,11 @@
 ---
 import Base from '../../layouts/Base.astro';
 import Listing from '../../components/Listing.astro';
-import { products } from '../../data/products';
-import { site } from '../../data/site';
+import { allProducts } from '../../lib/catalog';
+import { mediaUrl } from '../../lib/format';
+
+const site = Astro.locals.site;
+const products = await allProducts();
 
 const intro =
   'The full Nightbloom catalog: lace bodysuits, teddies, bras, sleepwear and more. Select a style to see sizes and colours, then order on WhatsApp.';
@@ -20,6 +23,6 @@ const jsonLd = {
 };
 ---
 
-<Base title="All Styles" description={intro} image={products[0]?.images[0].src} jsonLd={jsonLd}>
+<Base title="All Styles" description={intro} image={products[0]?.images[0] ? mediaUrl(products[0].images[0].key) : undefined} jsonLd={jsonLd}>
   <Listing title="All Styles" intro={intro} products={products} breadcrumb="All styles" />
 </Base>

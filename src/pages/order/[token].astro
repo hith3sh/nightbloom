@@ -1,0 +1,217 @@
+---
+// Order page of the customer. The random token in the URL is the only key: there are no customer accounts.
+// Genie sends the customer back here after a card payment.
+import Base from '../../layouts/Base.astro';
+import '../../styles/shop.css';
+import { all, first } from '../../lib/db';
+import { readCart, writeCart } from '../../lib/cart';
+import { paymentOptions, refreshOrderPayments, startCardPayment } from '../../lib/payments';
+import { genieConfigured, FAILED_STATES } from '../../lib/genie';
+import { money, mediaUrl, orderNumber, dateTimeText } from '../../lib/format';
+import { whatsappLink } from '../../data/site';
+
+const token = Astro.params.token ?? '';
+if (!/^[0-9a-f]{32}$/.test(token)) return Astro.rewrite('/404/');
+
+interface Order {
+  id: number; number: number; access_token: string; name: string; phone: string; email: string; address_line1: string; address_line2: string;
+  city: string; postal_code: string; payment_method: string; payment_status: string; fulfillment_status: string;
+  subtotal_cents: number; discount_cents: number; shipping_cents: number; total_cents: number; promo_code: string | null; created_at: string;
+}
+const load = () => first<Order>('SELECT * FROM orders WHERE access_token = ?', token);
+let order = await load();
+if (!order) return Astro.rewrite('/404/');
+
+// The URL is the key to the order: never cache this page, and never send the URL to other sites.
+Astro.response.headers.set('Cache-Control', 'no-store');
+Astro.response.headers.set('Referrer-Policy', 'no-referrer');
+
+const site = Astro.locals.site;
+const isCard = order.payment_method === 'card';
+let payError = Astro.url.searchParams.get('payment') === 'error';
+const items = await all<{ variant_id: number | null; name: string; variant_label: string; image_key: string | null; unit_price_cents: number; quantity: number }>(
+  'SELECT variant_id, name, variant_label, image_key, unit_price_cents, quantity FROM order_items WHERE order_id = ? ORDER BY id',
+  order.id,
+);
+
+if (Astro.request.method === 'POST') {
+  const action = String((await Astro.request.formData()).get('_action') ?? '');
+  if (action === 'pay' && isCard && order.payment_status === 'pending' && order.fulfillment_status === 'unfulfilled') {
+    try {
+      const url = await startCardPayment(order, Astro.url.origin);
+      return new Response(null, { status: 303, headers: { Location: url } });
+    } catch (error) {
+      console.error('Genie: could not start the payment', error);
+      payError = true;
+    }
+  }
+  if (action === 'restore' && order.fulfillment_status === 'cancelled') {
+    // Put the items of a cancelled order back in the cart, so that the customer can order again.
+    const lines = readCart(Astro.cookies);
+    for (const item of items) {
+      if (item.variant_id && !lines.some((line) => line.variantId === item.variant_id)) lines.push({ variantId: item.variant_id, quantity: item.quantity });
+    }
+    writeCart(Astro.cookies, lines, Astro.url.protocol === 'https:');
+    return Astro.redirect('/cart/');
+  }
+}
+
+if (isCard && order.payment_status === 'pending') {
+  await refreshOrderPayments(order.id);
+  order = (await load())!;
+}
+
+const last = isCard ? await first<{ state: string }>('SELECT state FROM payments WHERE order_id = ? ORDER BY id DESC LIMIT 1', order.id) : null;
+const options = await paymentOptions();
+const paid = order.payment_status === 'paid';
+const cancelled = order.fulfillment_status === 'cancelled';
+const lastFailed = Boolean(last && FAILED_STATES.includes(last.state));
+const canPay = isCard && !paid && order.fulfillment_status === 'unfulfilled' && genieConfigured();
+const reference = orderNumber(order.number).slice(1);
+const help = whatsappLink(site.whatsapp, `Hello Nightbloom, I have a question about order ${orderNumber(order.number)}.`);
+const units = items.reduce((sum, item) => sum + item.quantity, 0);
+---
+
+<Base title={`Order ${orderNumber(order.number)}`} noindex>
+  <div class="container shop">
+    <h1 class="shop__title">Order {orderNumber(order.number)}</h1>
+    <p class="order__date">Placed on {dateTimeText(order.created_at)}</p>
+
+    {
+      cancelled ? (
+        <div class="notice-box notice-box--warn">
+          <strong>This order is cancelled.</strong>
+          {isCard && !paid && <p>The card payment was not completed in time. You can order the items again.</p>}
+          <form method="post">
+            <button class="btn" name="_action" value="restore">Put the items back in the cart</button>
+          </form>
+        </div>
+      ) : paid ? (
+        <div class="notice-box notice-box--ok">
+          <strong>Thank you, {order.name}! We received your payment.</strong>
+          <p>We prepare your order and send it in discreet packaging.</p>
+        </div>
+      ) : isCard ? (
+        <div class:list={['notice-box', { 'notice-box--warn': lastFailed || payError }]}>
+          <strong>{lastFailed ? 'The card payment was not completed.' : payError ? 'We could not open the payment page.' : 'We wait for your card payment.'}</strong>
+          <p>
+            Your order is saved. Pay LKR {money(order.total_cents)} within one hour, or the order is cancelled.
+            {!lastFailed && !payError && last && ' If you paid already, refresh this page in a minute.'}
+          </p>
+          {
+            canPay && (
+              <form method="post">
+                <button class="btn btn--white" name="_action" value="pay">{last ? 'Try again' : 'Pay now'}</button>
+              </form>
+            )
+          }
+        </div>
+      ) : order.payment_method === 'bank' ? (
+        <div class="notice-box notice-box--ok">
+          <strong>Thank you, {order.name}! Your order is saved.</strong>
+          <p>Transfer LKR {money(order.total_cents)} to this account. Use {reference} as the reference.</p>
+          <pre>{options.bankDetails}</pre>
+          <p>
+            Then send the receipt to us on <a href={whatsappLink(site.whatsapp, `Hello Nightbloom, here is the bank receipt for order ${orderNumber(order.number)}.`)} target="_blank" rel="noopener">WhatsApp</a>. We send the order when the money arrives.
+          </p>
+        </div>
+      ) : (
+        <div class="notice-box notice-box--ok">
+          <strong>Thank you, {order.name}! Your order is saved.</strong>
+          <p>We call you on {order.phone} to confirm it. Pay LKR {money(order.total_cents)} in cash when the order arrives.</p>
+        </div>
+      )
+    }
+
+    <div class="shop__cols">
+      <div>
+        <ul class="order__items">
+          {
+            items.map((item) => (
+              <li>
+                {item.image_key ? <img src={mediaUrl(item.image_key, true)} width="72" height="96" alt="" loading="lazy" /> : <span class="order__blank" />}
+                <span>
+                  <strong>{item.name}</strong>
+                  <small>{[item.variant_label, `× ${item.quantity}`].filter(Boolean).join(' · ')}</small>
+                </span>
+                <span>LKR {money(item.unit_price_cents * item.quantity)}</span>
+              </li>
+            ))
+          }
+        </ul>
+        <div class="order__address">
+          <h2>Delivery address</h2>
+          <p>
+            {order.name}<br />
+            {order.address_line1}<br />
+            {order.address_line2 && <>{order.address_line2}<br /></>}
+            {order.city}{order.postal_code && ` ${order.postal_code}`}<br />
+            {order.phone}
+          </p>
+        </div>
+      </div>
+
+      <aside class="summary">
+        <div class="summary__row"><span>Subtotal · {units} {units === 1 ? 'item' : 'items'}</span><span>LKR {money(order.subtotal_cents)}</span></div>
+        {order.discount_cents > 0 && <div class="summary__row"><span>Discount{order.promo_code ? ` (${order.promo_code})` : ''}</span><span>− LKR {money(order.discount_cents)}</span></div>}
+        <div class="summary__row"><span>Delivery</span><span>{order.shipping_cents === 0 ? 'Free' : `LKR ${money(order.shipping_cents)}`}</span></div>
+        <div class="summary__row summary__row--total"><span>Total</span><span>LKR {money(order.total_cents)}</span></div>
+        <p class="summary__note">Keep the link of this page: it shows the state of your order.</p>
+        <a class="summary__link" href={help} target="_blank" rel="noopener">Questions? Contact us on WhatsApp</a>
+      </aside>
+    </div>
+  </div>
+</Base>
+
+<style>
+  .order__date {
+    margin: -16px 0 24px;
+    color: #aaa;
+  }
+
+  .order__items {
+    display: grid;
+    border-top: 0.5px solid #333;
+  }
+
+  .order__items li {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr) auto;
+    gap: 16px;
+    align-items: center;
+    padding-block: 12px;
+    border-bottom: 0.5px solid #333;
+  }
+
+  .order__items img,
+  .order__blank {
+    width: 72px;
+    height: 96px;
+    object-fit: cover;
+    background: var(--chip);
+  }
+
+  .order__items small {
+    display: block;
+    color: #aaa;
+  }
+
+  .order__address {
+    margin-top: 32px;
+  }
+
+  .order__address h2 {
+    margin-bottom: 8px;
+    font-family: var(--font-display);
+    font-weight: 400;
+    font-size: 22px;
+  }
+
+  .notice-box form {
+    margin-top: 8px;
+  }
+
+  .notice-box a {
+    text-decoration: underline;
+  }
+</style>

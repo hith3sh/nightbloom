@@ -1,0 +1,240 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import Badge from '../../../components/admin/Badge.astro';
+import { all, first, run, now } from '../../../lib/db';
+import { text, flag, csv } from '../../../lib/admin';
+import { money, moneyRound, orderNumber, dateText } from '../../../lib/format';
+
+const isNew = Astro.params.id === 'new';
+const id = isNew ? 0 : Number(Astro.params.id);
+const params = Astro.url.searchParams;
+
+interface Customer {
+  id: number; email: string | null; name: string; phone: string; address_line1: string; address_line2: string; city: string;
+  postal_code: string; country: string; subscribed: number; subscribed_at: string | null; notes: string; tags: string; created_at: string;
+}
+let customer = isNew ? null : await first<Customer>('SELECT * FROM customers WHERE id = ?', id);
+if (!isNew && !customer) return Astro.redirect('/admin/customers/');
+
+const editing = isNew || params.has('edit');
+const errors: string[] = [];
+let v = {
+  name: customer?.name ?? '', email: customer?.email ?? '', phone: customer?.phone ?? '', address1: customer?.address_line1 ?? '',
+  address2: customer?.address_line2 ?? '', city: customer?.city ?? '', postal: customer?.postal_code ?? '', tags: customer?.tags ?? '',
+  subscribed: customer?.subscribed ?? 0,
+};
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = text(form, '_action');
+  if (action === 'note' && customer) {
+    await run('UPDATE customers SET notes = ? WHERE id = ?', text(form, 'notes').slice(0, 4000), id);
+    return Astro.redirect(`/admin/customers/${id}/`);
+  }
+  if (action === 'delete' && customer) {
+    // The orders stay, without a link to the customer.
+    await run('DELETE FROM customers WHERE id = ?', id);
+    return Astro.redirect('/admin/customers/?deleted=1');
+  }
+  v = {
+    name: text(form, 'name'), email: text(form, 'email').toLowerCase(), phone: text(form, 'phone'), address1: text(form, 'address1'),
+    address2: text(form, 'address2'), city: text(form, 'city'), postal: text(form, 'postal'), tags: text(form, 'tags'), subscribed: flag(form, 'subscribed'),
+  };
+  if (!v.name) errors.push('Give the name of the customer.');
+  if (!v.email && !v.phone) errors.push('Give an email or a phone number.');
+  if (v.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v.email)) errors.push('The email is not correct.');
+  if (v.subscribed && !v.email) errors.push('A subscriber needs an email.');
+  if (v.email && (await first('SELECT 1 FROM customers WHERE email = ? AND id <> ?', v.email, id))) errors.push('A different customer has this email.');
+
+  if (errors.length === 0) {
+    const becameSubscriber = v.subscribed && !customer?.subscribed;
+    const subscribedAt = v.subscribed ? (customer?.subscribed_at ?? now()) : null;
+    const fields = [v.email || null, v.name, v.phone, v.address1, v.address2, v.city, v.postal, v.tags, v.subscribed, subscribedAt];
+    let customerId = id;
+    if (isNew) {
+      const created = await run(
+        'INSERT INTO customers (email, name, phone, address_line1, address_line2, city, postal_code, tags, subscribed, subscribed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ...fields,
+      );
+      customerId = created.meta.last_row_id;
+      await run('INSERT INTO customer_events (customer_id, message) VALUES (?, ?)', customerId, 'Customer record created');
+    } else {
+      await run(
+        'UPDATE customers SET email = ?, name = ?, phone = ?, address_line1 = ?, address_line2 = ?, city = ?, postal_code = ?, tags = ?, subscribed = ?, subscribed_at = ? WHERE id = ?',
+        ...fields,
+        id,
+      );
+    }
+    if (becameSubscriber) await run('INSERT INTO customer_events (customer_id, message) VALUES (?, ?)', customerId, 'Subscribed to email updates');
+    return Astro.redirect(`/admin/customers/${customerId}/`);
+  }
+}
+
+const orders = customer
+  ? await all<{ id: number; number: number; fulfillment_status: string; total_cents: number; created_at: string }>(
+      'SELECT id, number, fulfillment_status, total_cents, created_at FROM orders WHERE customer_id = ? ORDER BY created_at DESC',
+      id,
+    )
+  : [];
+const counted = orders.filter((order) => order.fulfillment_status !== 'cancelled');
+const spent = counted.reduce((sum, order) => sum + order.total_cents, 0);
+
+// All data about one person in one file, for a data request.
+if (customer && params.get('export') === 'csv') {
+  return csv(`nightbloom-customer-${id}.csv`, ['Field', 'Value'], [
+    ['Name', customer.name], ['Email', customer.email], ['Phone', customer.phone],
+    ['Address', [customer.address_line1, customer.address_line2, customer.city, customer.postal_code, customer.country].filter(Boolean).join(', ')],
+    ['Customer since', customer.created_at], ['Email subscriber', customer.subscribed ? `yes, from ${customer.subscribed_at}` : 'no'],
+    ['Tags', customer.tags], ['Notes', customer.notes],
+    ...orders.map((order) => [`Order ${orderNumber(order.number)}`, `${order.created_at} · ${order.fulfillment_status} · LKR ${money(order.total_cents)}`]),
+  ]);
+}
+
+const events = customer ? await all<{ message: string; created_at: string }>('SELECT message, created_at FROM customer_events WHERE customer_id = ?', id) : [];
+const activity = [
+  ...events,
+  ...orders.map((order) => ({ message: `Placed order ${orderNumber(order.number)}`, created_at: order.created_at })),
+].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 10);
+const title = isNew ? 'Add customer' : editing ? 'Edit customer' : customer!.name;
+---
+
+<Admin
+  title={title}
+  section="customers"
+  crumbs={[{ label: 'Customers', href: '/admin/customers/' }, { label: isNew ? 'Add customer' : 'Customer profile' }]}
+  description={customer ? `Customer since ${dateText(customer.created_at)}${customer.city ? ` · ${customer.city}, ${customer.country}` : ''}` : undefined}
+>
+  <Fragment slot="actions">
+    {
+      editing ? (
+        <>
+          <a class="abtn" href={isNew ? '/admin/customers/' : `/admin/customers/${id}/`}>Discard</a>
+          <button class="abtn abtn--primary" type="submit" form="customer">Save customer</button>
+        </>
+      ) : (
+        <>
+          {customer!.email && <a class="abtn" href={`mailto:${customer!.email}`}>Send email</a>}
+          <a class="abtn" href={`/admin/orders/new/?customer=${id}`}>Create order</a>
+          <a class="abtn abtn--primary" href="?edit">Edit customer</a>
+        </>
+      )
+    }
+  </Fragment>
+
+  {errors.length > 0 && <div class="flash flash--error">{errors.map((error) => <p>{error}</p>)}</div>}
+
+  {
+    editing ? (
+      <>
+        <form id="customer" method="post" class="cols">
+          <section class="card card--pad stack">
+            <h2 class="card__title">Contact information</h2>
+            <label class="field"><span>Name</span><input name="name" value={v.name} required autocomplete="off" /></label>
+            <div class="field-row">
+              <label class="field"><span>Email</span><input type="email" name="email" value={v.email} autocomplete="off" /></label>
+              <label class="field"><span>Phone number</span><input name="phone" value={v.phone} inputmode="tel" autocomplete="off" /></label>
+            </div>
+            <label class="field"><span>Address</span><input name="address1" value={v.address1} autocomplete="off" /></label>
+            <label class="field"><span>Address line 2</span><input name="address2" value={v.address2} autocomplete="off" /></label>
+            <div class="field-row">
+              <label class="field"><span>City</span><input name="city" value={v.city} autocomplete="off" /></label>
+              <label class="field"><span>Postal code</span><input name="postal" value={v.postal} autocomplete="off" /></label>
+            </div>
+          </section>
+          <section class="card card--pad stack">
+            <h2 class="card__title">Marketing and tags</h2>
+            <label class="check"><input type="checkbox" name="subscribed" checked={Boolean(v.subscribed)} /> The customer agreed to get email updates</label>
+            <label class="field"><span>Customer tags</span><input name="tags" value={v.tags} placeholder="Returning customer, Gift shopper" /><small>Separate tags with a comma.</small></label>
+          </section>
+        </form>
+        {!isNew && (
+          <form method="post" data-confirm="Delete this customer? Their orders stay, without a link to the customer.">
+            <input type="hidden" name="_action" value="delete" />
+            <button class="abtn abtn--danger" type="submit">Delete customer</button>
+          </form>
+        )}
+      </>
+    ) : (
+      <div class="cols">
+        <div class="stack">
+          <div class="metrics" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+            <div class="metric"><p class="metric__label">Total spent</p><p class="metric__value">LKR {moneyRound(spent)}</p></div>
+            <div class="metric"><p class="metric__label">Orders</p><p class="metric__value">{counted.length}</p></div>
+            <div class="metric"><p class="metric__label">Average order</p><p class="metric__value">LKR {moneyRound(counted.length ? spent / counted.length : 0)}</p></div>
+          </div>
+
+          <section class="card">
+            <div class="card--pad card__head" style="margin:0">
+              <h2 class="card__title">Order history</h2>
+              {orders.length > 4 && <a class="link" href={`/admin/orders/?q=${encodeURIComponent(customer!.phone || customer!.email || customer!.name)}`}>View all {orders.length} orders</a>}
+            </div>
+            {orders.length === 0 ? <p class="empty">No orders yet.</p> : (
+              <table class="table">
+                <tbody>
+                  {orders.slice(0, 4).map((order) => (
+                    <tr>
+                      <td><a class="table__main" href={`/admin/orders/${order.id}/`}>{orderNumber(order.number)}</a></td>
+                      <td>{dateText(order.created_at)}</td>
+                      <td><Badge status={order.fulfillment_status} /></td>
+                      <td class="num">LKR {money(order.total_cents)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+
+          <section class="card card--pad stack">
+            <h2 class="card__title">Activity</h2>
+            {activity.map((event) => <div class="kv"><span>{event.message}</span><span class="muted">{dateText(event.created_at)}</span></div>)}
+          </section>
+
+          <form method="post" class="card card--pad stack">
+            <h2 class="card__title">Customer notes</h2>
+            <input type="hidden" name="_action" value="note" />
+            <label class="field">
+              <span class="sr-only">Notes</span>
+              <textarea name="notes" rows="3" placeholder="Prefers gift-ready packaging...">{customer!.notes}</textarea>
+            </label>
+            <button class="abtn" type="submit" style="justify-self:start">Save note</button>
+          </form>
+        </div>
+
+        <div class="stack">
+          <section class="card card--pad stack">
+            <h2 class="card__title">Contact information</h2>
+            <div>
+              {customer!.email && <p><a class="link" href={`mailto:${customer!.email}`}>{customer!.email}</a></p>}
+              {customer!.phone && <p><a href={`tel:${customer!.phone.replace(/[^\d+]/g, '')}`}>{customer!.phone}</a></p>}
+            </div>
+          </section>
+          <section class="card card--pad stack">
+            <h2 class="card__title">Default address</h2>
+            {customer!.address_line1 ? (
+              <address style="font-style:normal;line-height:1.6">
+                {customer!.name}<br />{customer!.address_line1}<br />
+                {customer!.address_line2 && <>{customer!.address_line2}<br /></>}
+                {[customer!.city, customer!.postal_code].filter(Boolean).join(', ')}<br />{customer!.country}
+              </address>
+            ) : <p class="muted">No address.</p>}
+          </section>
+          <section class="card card--pad stack">
+            <h2 class="card__title">Marketing</h2>
+            <div><Badge status={customer!.subscribed ? 'subscribed' : 'not_subscribed'} label={customer!.subscribed ? 'Email subscribed' : 'Not subscribed'} /></div>
+            {customer!.subscribed_at && <p class="muted small">Consent recorded on {dateText(customer!.subscribed_at)}.</p>}
+          </section>
+          <section class="card card--pad stack">
+            <h2 class="card__title">Customer tags</h2>
+            <p>{customer!.tags ? customer!.tags.split(',').map((tag) => tag.trim()).filter(Boolean).join(' · ') : <span class="muted">No tags.</span>}</p>
+            <a class="link" href="?edit">Edit tags</a>
+          </section>
+          <section class="card card--pad stack">
+            <h2 class="card__title">Data and privacy</h2>
+            <a class="link" href="?export=csv">Export customer data</a>
+            <p class="muted small">To erase the data of a customer, select "Edit customer", then "Delete customer".</p>
+          </section>
+        </div>
+      </div>
+    )
+  }
+</Admin>

@@ -1,0 +1,93 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import Badge from '../../../components/admin/Badge.astro';
+import Tabs from '../../../components/admin/Tabs.astro';
+import { all } from '../../../lib/db';
+import { csv, promotionStatus, type PromotionRow } from '../../../lib/admin';
+import { money, moneyRound, dateText } from '../../../lib/format';
+
+const params = Astro.url.searchParams;
+const tab = params.get('tab') ?? 'all';
+const search = (params.get('q') ?? '').trim().toLowerCase();
+
+const promotions = (await all<PromotionRow>('SELECT * FROM promotions ORDER BY created_at DESC, id DESC')).map((promotion) => ({
+  ...promotion,
+  status: promotionStatus(promotion),
+}));
+const count = (status: string) => promotions.filter((promotion) => promotion.status === status).length;
+const rows = promotions.filter(
+  (promotion) =>
+    (tab === 'all' || promotion.status === tab || (tab === 'expired' && ['disabled', 'used_up'].includes(promotion.status))) &&
+    (!search || `${promotion.code} ${promotion.title}`.toLowerCase().includes(search)),
+);
+
+if (params.get('export') === 'csv') {
+  return csv(
+    'nightbloom-promotions.csv',
+    ['Code', 'Title', 'Type', 'Status', 'Uses', 'Limit', 'Discounts given (LKR)', 'Revenue (LKR)', 'End date'],
+    promotions.map((p) => [p.code, p.title, p.kind, p.status, p.used_count, p.usage_limit, (p.discount_given_cents / 100).toFixed(2), (p.revenue_cents / 100).toFixed(2), p.ends_at]),
+  );
+}
+const sum = (key: 'used_count' | 'revenue_cents' | 'discount_given_cents') => promotions.reduce((total, promotion) => total + promotion[key], 0);
+---
+
+<Admin title="Promotions" section="promotions" crumbs={[{ label: 'Promotions' }]} description="Create offers, schedule campaigns and track redemptions.">
+  <Fragment slot="actions">
+    <a class="abtn" href="?export=csv">Export</a>
+    <a class="abtn abtn--primary" href="/admin/promotions/new/">Create promotion</a>
+  </Fragment>
+
+  {params.get('deleted') && <p class="flash">The promotion was deleted.</p>}
+
+  <div class="metrics">
+    <div class="metric"><p class="metric__label">Active promotions</p><p class="metric__value">{count('active')}</p></div>
+    <div class="metric"><p class="metric__label">Redemptions</p><p class="metric__value">{sum('used_count').toLocaleString()}</p></div>
+    <div class="metric"><p class="metric__label">Attributed revenue</p><p class="metric__value">LKR {moneyRound(sum('revenue_cents'))}</p></div>
+    <div class="metric"><p class="metric__label">Discounts given</p><p class="metric__value">LKR {moneyRound(sum('discount_given_cents'))}</p></div>
+  </div>
+
+  <section class="card">
+    <Tabs
+      current={tab}
+      tabs={[
+        { key: 'all', label: 'All promotions', count: promotions.length },
+        { key: 'active', label: 'Active', count: count('active') },
+        { key: 'scheduled', label: 'Scheduled', count: count('scheduled') },
+        { key: 'expired', label: 'Expired', count: count('expired') + count('disabled') + count('used_up') },
+      ]}
+    />
+    <form class="toolbar">
+      {tab !== 'all' && <input type="hidden" name="tab" value={tab} />}
+      <input type="search" name="q" value={search} placeholder="Search promotions..." aria-label="Search promotions" />
+      <button class="abtn" type="submit">Filter</button>
+    </form>
+    {
+      rows.length === 0 ? (
+        <p class="empty">No promotions found.</p>
+      ) : (
+        <table class="table">
+          <thead>
+            <tr><th>Promotion</th><th>Type</th><th>Status</th><th>Uses</th><th>End date</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr>
+                <td>
+                  <a class="table__main" href={`/admin/promotions/${row.id}/`}>{row.code || row.title}</a>
+                  <span class="sub">
+                    {row.code ? row.title : row.min_subtotal_cents > 0 ? `Orders over LKR ${money(row.min_subtotal_cents)}` : 'All orders'}
+                  </span>
+                </td>
+                <td>{row.kind === 'code' ? 'Code' : 'Automatic'}</td>
+                <td><Badge status={row.status} /></td>
+                <td>{row.used_count} / {row.usage_limit ?? 'Unlimited'}</td>
+                <td>{row.ends_at ? dateText(row.ends_at) : 'No end date'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )
+    }
+    <div class="table-foot"><span>Showing {rows.length} of {promotions.length} promotions</span></div>
+  </section>
+</Admin>

@@ -1,26 +1,41 @@
 ---
+import Photo from './Photo.astro';
+import LogoMark from './LogoMark.astro';
+import ProductCard from './ProductCard.astro';
 import logo from '../assets/icons/logo.svg';
+import logoVertical from '../assets/icons/logo-vertical-menu.svg';
 import closeIcon from '../assets/icons/close.svg';
-import { site, mainNav } from '../data/site';
+import { newReleases } from '../lib/catalog';
+import { readCart, cartCount } from '../lib/cart';
 
 interface Props {
   overlay?: boolean;
 }
 const { overlay = false } = Astro.props;
 const path = Astro.url.pathname;
+// The "New Release" menu item opens a panel with the newest products (desktop only).
+const panelSlug = 'new-release';
+const site = Astro.locals.site;
+const mainNav = site.nav;
+const panelProducts = await newReleases(6);
+const cartItems = cartCount(readCart(Astro.cookies));
 ---
 
 <header class:list={['site-header', { 'site-header--overlay': overlay }]}>
-  <div class="announcement" data-announcement>
-    <p>{site.announcement}</p>
-    <button type="button" class="announcement__close" aria-label="Close announcement" data-announcement-close>
-      <img src={closeIcon.src} width="17" height="17" alt="" />
-    </button>
-  </div>
+  {
+    site.announcement && (
+      <div class="announcement" data-announcement>
+        <p>{site.announcement}</p>
+        <button type="button" class="announcement__close" aria-label="Close announcement" data-announcement-close>
+          <img src={closeIcon.src} width="17" height="17" alt="" />
+        </button>
+      </div>
+    )
+  }
 
   <div class="bar">
-    <a class="logo" href="/" aria-label={`${site.name} home`} style={`--logo: url(${logo.src})`}>
-      <span class="sr-only">{site.name}</span>
+    <a class="logo" href="/" aria-label={`${site.name} home`}>
+      <LogoMark src={logo.src} width={190} height={42} bleed={[207.62, 48, 226.67]} eager />
     </a>
 
     <button type="button" class="menu-toggle" aria-expanded="false" aria-controls="site-nav" data-menu-toggle>
@@ -33,17 +48,56 @@ const path = Astro.url.pathname;
         {
           mainNav.map((item) => {
             const href = `/category/${item.slug}/`;
+            const hasPanel = item.slug === panelSlug && panelProducts.length > 0;
             return (
-              <li>
+              <li class:list={{ 'has-panel': hasPanel }}>
                 <a href={href} aria-current={path === href ? 'page' : undefined}>
                   {item.label}
                 </a>
+                {hasPanel && (
+                  <div class="mega">
+                    <div class="mega__head">
+                      <p class="mega__title">{item.label}</p>
+                      <a class="btn" href={href}>
+                        View all
+                      </a>
+                    </div>
+                    <div class="mega__body">
+                      <a class="mega__feature" href={href} tabindex="-1" aria-hidden="true">
+                        <Photo name="menu-feature" alt="" sizes="30vw" loading="lazy" />
+                        <LogoMark
+                          class="mega__logo"
+                          src={logoVertical.src}
+                          width={532}
+                          height={117}
+                          bleed={[74.53, 17.14, 81.37]}
+                        />
+                      </a>
+                      <ul class="mega__list">
+                        {panelProducts.map((product) => (
+                          <li>
+                            <ProductCard product={product} row sizes="138px" />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                )}
               </li>
             );
           })
         }
       </ul>
     </nav>
+
+    <a class="cart-link" href="/cart/" aria-current={path === '/cart/' ? 'page' : undefined}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <path d="M5 8h14l-1 13H6L5 8Z" />
+        <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+      </svg>
+      <span class="sr-only">Cart, {cartItems} {cartItems === 1 ? 'item' : 'items'}</span>
+      {cartItems > 0 && <span class="cart-link__count" aria-hidden="true">{cartItems}</span>}
+    </a>
   </div>
 
   {
@@ -126,22 +180,133 @@ const path = Astro.url.pathname;
     padding-bottom: 40px;
   }
 
-  /* The logo SVG is white. A mask lets it take the text colour of the header. */
   .logo {
     display: block;
     flex: none;
-    width: clamp(150px, 14vw, 268px);
-    aspect-ratio: 268 / 59;
-    background: currentColor;
-    -webkit-mask: var(--logo) center / contain no-repeat;
-    mask: var(--logo) center / contain no-repeat;
+    margin-right: auto;
+    width: clamp(140px, 9.9vw, 190px);
   }
 
   .site-header:not(.site-header--overlay) .logo {
     width: clamp(120px, 6.6vw, 127px);
   }
 
-  .nav ul {
+  /* The logo file is white with a dark shadow. On the white header it is inverted: black logo, no visible shadow. */
+  .site-header:not(.site-header--overlay) .logo {
+    overflow: clip;
+  }
+
+  .site-header:not(.site-header--overlay) .logo :global(img) {
+    filter: invert(1);
+  }
+
+  .mega {
+    display: none;
+  }
+
+  /* Panel of the "New Release" menu item. */
+  @media (min-width: 1101px) {
+    .mega {
+      position: absolute;
+      inset: 100% 0 auto 0;
+      display: block;
+      padding: 42px var(--gutter-wide) 62px;
+      background: var(--bg);
+      color: #fff;
+      font-size: 14px;
+      line-height: 1.4;
+      white-space: normal;
+      opacity: 0;
+      visibility: hidden;
+      /* The delay keeps the panel open while the pointer moves from the menu item to the panel. */
+      transition:
+        opacity 0.2s ease 0.15s,
+        visibility 0s linear 0.35s;
+    }
+
+    .has-panel:hover .mega,
+    .has-panel:focus-within .mega {
+      opacity: 1;
+      visibility: visible;
+      transition-delay: 0s;
+    }
+
+    .has-panel:hover > a,
+    .has-panel:focus-within > a {
+      border-color: currentColor;
+    }
+
+    .site-header--overlay:has(.has-panel:hover, .has-panel:focus-within) .bar {
+      background: var(--bg);
+    }
+
+    .mega__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 42px;
+    }
+
+    .mega__title {
+      font-size: 24px;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+    }
+
+    .mega .btn {
+      padding-block: 16px;
+      border-bottom: 1px solid #fff;
+      font-weight: 400;
+    }
+
+    .mega__body {
+      display: flex;
+      align-items: flex-start;
+      gap: clamp(24px, 4.17vw, 80px);
+    }
+
+    .mega__feature {
+      position: relative;
+      flex: 0 0 30.4%;
+      aspect-ratio: 547 / 532;
+      padding: 0;
+      border: 0;
+      overflow: hidden;
+      container-type: size;
+    }
+
+    .mega__feature > :global(img) {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 35%;
+      filter: brightness(0.5);
+    }
+
+    /* The logo runs bottom-to-top along the right edge of the photo. */
+    .mega__feature :global(.mega__logo) {
+      position: absolute;
+      right: 0;
+      top: 50%;
+      width: 100cqh;
+      rotate: -90deg;
+      translate: calc(50% - 10.995cqh) -50%;
+    }
+
+    .mega__list {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 32px clamp(24px, 4.17vw, 80px);
+      align-items: stretch;
+      white-space: normal;
+    }
+  }
+
+  .nav > ul {
     display: flex;
     align-items: center;
     gap: clamp(20px, 3.75vw, 72px);
@@ -159,6 +324,32 @@ const path = Astro.url.pathname;
   .nav a:hover,
   .nav a[aria-current='page'] {
     border-color: currentColor;
+  }
+
+  .cart-link {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+
+  .cart-link__count {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    border-radius: 9px;
+    background: var(--red-300);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
   }
 
   .menu-toggle {
@@ -222,6 +413,11 @@ const path = Astro.url.pathname;
 
     .menu-toggle {
       display: flex;
+      order: 3;
+    }
+
+    .cart-link {
+      order: 2;
     }
 
     .nav {
@@ -239,7 +435,7 @@ const path = Astro.url.pathname;
       display: block;
     }
 
-    .nav ul {
+    .nav > ul {
       flex-direction: column;
       align-items: stretch;
       gap: 0;

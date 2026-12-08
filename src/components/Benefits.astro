@@ -1,0 +1,101 @@
+---
+import giftIcon from '../assets/icons/benefit-gift.svg';
+import clockIcon from '../assets/icons/benefit-clock.svg';
+import packageIcon from '../assets/icons/benefit-package.svg';
+
+const benefits = [
+  {
+    icon: giftIcon,
+    title: 'Complimentary gift wrapping',
+    text: 'All orders are lovingly packaged in our signature pink branded box.',
+  },
+  {
+    icon: clockIcon,
+    title: 'Worldwide delivery',
+    text: 'Worldwide delivery available, express delivery available to selected regions only.',
+  },
+  {
+    icon: packageIcon,
+    title: 'Easy online returns',
+    text: 'Easy returns on full-price items. Products can be exchanged for an alternative size.',
+  },
+];
+---
+
+<section class="benefits" aria-label="Our service">
+  <ul>
+    {
+      benefits.map((benefit) => (
+        <li>
+          <span class="benefits__icon">
+            <img src={benefit.icon.src} width="32" height="32" alt="" loading="lazy" />
+          </span>
+          <h3>{benefit.title}</h3>
+          <p>{benefit.text}</p>
+        </li>
+      ))
+    }
+  </ul>
+</section>
+
+<style>
+  .benefits {
+    padding: 24px clamp(16px, 6.9vw, 132.5px);
+    background: var(--yellow-200);
+    color: #000;
+  }
+
+  .benefits ul {
+    display: flex;
+    justify-content: space-between;
+    gap: 20px;
+  }
+
+  .benefits li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    flex: 0 1 435px;
+    padding: 20px clamp(0px, 2.1vw, 40px);
+    text-align: center;
+  }
+
+  .benefits__icon {
+    display: flex;
+    padding: 10px;
+    border-radius: 100px;
+    background: var(--yellow-300);
+  }
+
+  .benefits h3 {
+    margin-top: 17px;
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 400;
+    line-height: 1.2;
+  }
+
+  .benefits p {
+    max-width: 331px;
+    margin-top: 9px;
+    font-size: 12.6px;
+    font-weight: 300;
+    line-height: 24px;
+  }
+
+  @media (max-width: 760px) {
+    .benefits {
+      padding-block: 20px;
+    }
+
+    .benefits ul {
+      flex-direction: column;
+      align-items: center;
+      gap: 0;
+    }
+
+    .benefits li {
+      flex: none;
+    }
+  }
+</style>

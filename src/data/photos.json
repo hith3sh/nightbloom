@@ -1,0 +1,81 @@
+{
+  "hero": {
+    "width": 2046,
+    "height": 1080,
+    "widths": [
+      480,
+      800,
+      1280,
+      1920
+    ]
+  },
+  "banner-lounge": {
+    "width": 1920,
+    "height": 1080,
+    "widths": [
+      480,
+      800,
+      1280,
+      1920
+    ]
+  },
+  "banner-bestseller": {
+    "width": 1920,
+    "height": 1080,
+    "widths": [
+      480,
+      800,
+      1280,
+      1920
+    ]
+  },
+  "bridal": {
+    "width": 4096,
+    "height": 2734,
+    "widths": [
+      480,
+      800,
+      1280,
+      1920
+    ]
+  },
+  "promo-seasonal": {
+    "width": 2400,
+    "height": 1600,
+    "widths": [
+      480,
+      800,
+      1280,
+      1920
+    ]
+  },
+  "promo-outlet": {
+    "width": 2400,
+    "height": 1930,
+    "widths": [
+      480,
+      800,
+      1280,
+      1920
+    ]
+  },
+  "page-banner": {
+    "width": 2800,
+    "height": 1869,
+    "widths": [
+      480,
+      800,
+      1280,
+      1920
+    ]
+  },
+  "menu-feature": {
+    "width": 1122,
+    "height": 1400,
+    "widths": [
+      480,
+      800,
+      1122
+    ]
+  }
+}

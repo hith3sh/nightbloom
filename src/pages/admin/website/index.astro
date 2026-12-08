@@ -1,0 +1,330 @@
+---
+import { env } from 'cloudflare:workers';
+import Admin from '../../../layouts/Admin.astro';
+import Tabs from '../../../components/admin/Tabs.astro';
+import { all, first, run, now } from '../../../lib/db';
+import { text, flag } from '../../../lib/admin';
+import { dateTimeText, mediaUrl } from '../../../lib/format';
+import type { SiteContent } from '../../../lib/catalog';
+
+const params = Astro.url.searchParams;
+const tab = params.get('tab') ?? 'homepage';
+
+// Homepage sections in the order of the storefront. `fields` are edited here; other sections have their own screen.
+const sections = [
+  { key: 'announcement', label: 'Announcement bar' },
+  { key: 'hero', label: 'Hero banner' },
+  { key: 'new-release', label: 'New Release', manage: '/admin/collections/', hint: 'Shows the products that are marked for New Release. Edit a product to add it or remove it.' },
+  { key: 'banner1', label: 'Lounge In Luxury' },
+  { key: 'banner2', label: 'The Bestseller Edit' },
+  { key: 'marquee', label: 'Brand marquee' },
+  { key: 'favorites', label: 'All Your Favorite', manage: '/admin/collections/', hint: 'Shows the collections with "Show in All Your Favorite" selected, in the store order.' },
+  { key: 'feature', label: 'Night to Remember' },
+  { key: 'promo1', label: 'Seasonal Calendar' },
+  { key: 'promo2', label: 'Outlet' },
+  { key: 'footer', label: 'Footer', manage: '/admin/settings/', hint: 'The footer shows the contact details and the social links from Settings.' },
+  { key: 'effects', label: 'Seasonal effects' },
+] as const;
+const section = sections.find((item) => item.key === params.get('section')) ?? sections[1];
+
+const row = (await first<{ value: string; draft: string | null; updated_at: string; published_at: string | null }>(
+  "SELECT value, draft, updated_at, published_at FROM settings WHERE key = 'content'",
+))!;
+const content = JSON.parse(row.draft ?? row.value) as SiteContent;
+const pending = row.draft !== null && row.draft !== row.value;
+let error = '';
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = text(form, '_action');
+
+  if (action === 'publish') {
+    await run("UPDATE settings SET value = COALESCE(draft, value), published_at = ? WHERE key = 'content'", now());
+    return Astro.redirect('/admin/website/?published=1');
+  }
+  if (action === 'discard') {
+    await run("UPDATE settings SET draft = value WHERE key = 'content'");
+    return Astro.redirect('/admin/website/');
+  }
+  if (action === 'delete-media') {
+    const key = text(form, 'key');
+    const used = await first(
+      `SELECT 1 FROM product_images WHERE image_key = ?1 UNION SELECT 1 FROM collections WHERE image_key = ?1 UNION SELECT 1 FROM order_items WHERE image_key = ?1`,
+      key,
+    );
+    if (used) error = 'A product, a collection or an order uses this image. Remove it there first.';
+    else if (await first('SELECT 1 FROM media WHERE image_key = ?', key)) {
+      await env.MEDIA.delete([key, key.replace(/(\.\w+)$/, '-sm$1')]);
+      await run('DELETE FROM media WHERE image_key = ?', key);
+      return Astro.redirect('/admin/website/?tab=media');
+    }
+  }
+  if (action === 'save') {
+    // Links must stay on this site.
+    const link = (key: string) => (/^\/[\w\-/]*$/.test(text(form, key)) ? text(form, key) : '/');
+    const banner = (old: { title: string; button: string; link: string }) => ({ title: text(form, 'title') || old.title, button: text(form, 'button') || old.button, link: link('link') });
+    switch (section.key) {
+      case 'announcement':
+        content.announcement = text(form, 'announcement');
+        content.notice = text(form, 'notice');
+        break;
+      case 'hero':
+        content.heroKicker = text(form, 'kicker');
+        content.heroTitle = text(form, 'title') || content.heroTitle;
+        break;
+      case 'banner1':
+        content.banner1 = banner(content.banner1);
+        break;
+      case 'banner2':
+        content.banner2 = banner(content.banner2);
+        break;
+      case 'marquee':
+        content.marquee = text(form, 'marquee').split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 12);
+        break;
+      case 'feature':
+        content.feature = { ...banner(content.feature), text: text(form, 'text') };
+        break;
+      case 'promo1':
+        content.promo1 = { ...banner(content.promo1), text: text(form, 'text') };
+        break;
+      case 'promo2':
+        content.promo2 = { ...banner(content.promo2), text: text(form, 'text') };
+        break;
+      case 'effects':
+        content.snow = Boolean(flag(form, 'snow'));
+        break;
+    }
+    await run("UPDATE settings SET draft = ?, updated_at = ? WHERE key = 'content'", JSON.stringify(content), now());
+    return Astro.redirect(`/admin/website/?section=${section.key}&saved=1`);
+  }
+}
+
+const menu = tab === 'navigation' ? await all<{ id: number; name: string; slug: string }>("SELECT id, name, slug FROM collections WHERE in_menu = 1 AND status = 'active' ORDER BY position, name") : [];
+const media = tab === 'media' ? await all<{ image_key: string; filename: string; created_at: string }>('SELECT image_key, filename, created_at FROM media ORDER BY created_at DESC, id DESC LIMIT 200') : [];
+const pages = [
+  ['Support', '/support/'], ['Terms and Conditions', '/terms-and-conditions/'], ['Privacy Policy', '/privacy-policy/'],
+];
+const banners = { banner1: content.banner1, banner2: content.banner2, feature: content.feature, promo1: content.promo1, promo2: content.promo2 } as const;
+const current = section.key in banners ? banners[section.key as keyof typeof banners] : null;
+---
+
+<Admin title="Website content" section="website" crumbs={[{ label: 'Website' }]} description="Curate your storefront, from the first impression to the footer.">
+  <Fragment slot="actions">
+    <a class="abtn" href="/?preview=1" target="_blank" rel="noopener">Preview</a>
+    <form method="post">
+      <button class="abtn abtn--primary" name="_action" value="publish" disabled={!pending}>Publish changes</button>
+    </form>
+  </Fragment>
+
+  {params.get('published') && <p class="flash">The changes are live on the storefront.</p>}
+  {error && <p class="flash flash--error">{error}</p>}
+
+  <Tabs
+    class="subtabs"
+    current={tab}
+    tabs={[
+      { key: 'homepage', label: 'Homepage' },
+      { key: 'navigation', label: 'Navigation' },
+      { key: 'pages', label: 'Pages & policies' },
+      { key: 'media', label: 'Media library' },
+    ]}
+  />
+
+  {
+    tab === 'homepage' && (
+      <div class="site">
+        <aside class="card card--pad stack">
+          <div>
+            <h2 class="card__title">Homepage sections</h2>
+            <p class="muted small">In the order of the storefront.</p>
+          </div>
+          <ul class="site__list">
+            {sections.map((item) => (
+              <li>
+                <a href={`?section=${item.key}`} aria-current={item.key === section.key ? 'true' : undefined}>
+                  <span>{item.label}</span><span aria-hidden="true">›</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+          <div class="site__state">
+            <strong>{pending ? 'Draft changes' : 'No draft changes'}</strong>
+            <p class="muted small">Your edits stay in draft until you publish.</p>
+            {row.published_at && <p class="muted small">Last published {dateTimeText(row.published_at)}</p>}
+            {pending && (
+              <form method="post" data-confirm="Discard all draft changes?">
+                <button class="link" name="_action" value="discard" style="border:0;background:none;padding:0;cursor:pointer">Discard draft</button>
+              </form>
+            )}
+          </div>
+        </aside>
+
+        <section class="card card--pad stack">
+          <h2 class="card__title">{section.label} settings</h2>
+          {params.get('saved') && <p class="flash">Saved as draft. Select "Publish changes" to make it live.</p>}
+          {'manage' in section ? (
+            <>
+              <p>{section.hint}</p>
+              <a class="abtn" href={section.manage} style="justify-self:start">Open {section.manage.includes('settings') ? 'Settings' : 'Collections'}</a>
+            </>
+          ) : (
+            <form method="post" class="stack">
+              <input type="hidden" name="_action" value="save" />
+              {section.key === 'announcement' && (
+                <>
+                  <label class="field"><span>Announcement</span><input name="announcement" value={content.announcement} maxlength="120" /><small>The line at the top of each page. Empty: the bar is hidden.</small></label>
+                  <label class="field"><span>Notice</span><input name="notice" value={content.notice} maxlength="160" /><small>A second line, for example for holiday delivery dates. Empty: not shown.</small></label>
+                </>
+              )}
+              {section.key === 'hero' && (
+                <>
+                  <label class="field"><span>Small line</span><input name="kicker" value={content.heroKicker} maxlength="60" /></label>
+                  <label class="field"><span>Headline</span><input name="title" value={content.heroTitle} maxlength="60" required /></label>
+                  <p class="note">The hero video and its still image are files of the website. Send new files to your developer to replace them.</p>
+                </>
+              )}
+              {current && (
+                <>
+                  <label class="field"><span>Headline</span><input name="title" value={current.title} maxlength="60" required /></label>
+                  {'text' in current && <label class="field"><span>Text</span><textarea name="text" rows="3" style="min-height:90px" maxlength="400">{current.text}</textarea></label>}
+                  <div class="field-row">
+                    <label class="field"><span>Button label</span><input name="button" value={current.button} maxlength="40" required /></label>
+                    <label class="field"><span>Button link</span><input name="link" value={current.link} placeholder="/category/sale/" required /><small>A path on this site, for example /category/sale/.</small></label>
+                  </div>
+                </>
+              )}
+              {section.key === 'marquee' && (
+                <label class="field"><span>Phrases</span><textarea name="marquee" rows="6">{content.marquee.join('\n')}</textarea><small>One phrase on each line.</small></label>
+              )}
+              {section.key === 'effects' && (
+                <label class="check"><input type="checkbox" name="snow" checked={content.snow} /> Show falling snow on the storefront</label>
+              )}
+              <button class="abtn abtn--primary" type="submit" style="justify-self:start">Save draft</button>
+            </form>
+          )}
+        </section>
+      </div>
+    )
+  }
+
+  {
+    tab === 'navigation' && (
+      <section class="card card--pad stack">
+        <h2 class="card__title">Main menu</h2>
+        <p class="muted">The menu shows the collections with "Show in the main menu" selected, in the store order.</p>
+        <ol class="stack" style="gap:0">
+          {menu.map((item) => <li class="kv"><span>{item.name}</span><a class="link" href={`/admin/collections/${item.id}/`}>Edit</a></li>)}
+        </ol>
+        <a class="abtn" href="/admin/collections/?reorder" style="justify-self:start">Reorder the menu</a>
+      </section>
+    )
+  }
+
+  {
+    tab === 'pages' && (
+      <section class="card card--pad stack">
+        <h2 class="card__title">Pages & policies</h2>
+        <p class="muted">The text of these pages is part of the website files. Send changes to your developer.</p>
+        {pages.map(([label, href]) => <div class="kv"><span>{label}</span><a class="link" href={href} target="_blank" rel="noopener">View page ↗</a></div>)}
+      </section>
+    )
+  }
+
+  {
+    tab === 'media' && (
+      <section class="card card--pad stack">
+        <div class="card__head" style="margin:0">
+          <h2 class="card__title">Media library</h2>
+          <label class="abtn" style="cursor:pointer">Upload images<input class="sr-only" type="file" accept="image/*" multiple data-library /></label>
+        </div>
+        <p class="note" data-library-status>Photos that you upload for products and collections are kept here.</p>
+        {media.length === 0 && <p class="empty">No uploads yet.</p>}
+        <ul class="library">
+          {media.map((item) => (
+            <li>
+              <a href={mediaUrl(item.image_key)} target="_blank" rel="noopener"><img src={mediaUrl(item.image_key, true)} alt={item.filename} loading="lazy" /></a>
+              <span class="small muted">{item.filename || item.image_key}</span>
+              <form method="post" data-confirm="Delete this image?">
+                <input type="hidden" name="key" value={item.image_key} />
+                <button class="link small" name="_action" value="delete-media" style="border:0;background:none;padding:0;cursor:pointer">Delete</button>
+              </form>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
+</Admin>
+
+<style>
+  .site {
+    display: grid;
+    grid-template-columns: 324px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  .site__list a {
+    display: flex;
+    justify-content: space-between;
+    padding: 11px 12px;
+    border-radius: 8px;
+  }
+
+  .site__list a:hover,
+  .site__list a[aria-current='true'] {
+    background: var(--a-bg);
+    font-weight: 700;
+  }
+
+  .site__state {
+    display: grid;
+    gap: 4px;
+    padding-top: 16px;
+    border-top: 1px solid var(--a-line);
+  }
+
+  .library {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 14px;
+  }
+
+  .library li {
+    display: grid;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
+
+  .library img {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 8px;
+    object-fit: cover;
+  }
+
+  @media (max-width: 1000px) {
+    .site {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+
+<script>
+  import { uploadPhoto } from '../../../scripts/admin-upload';
+
+  const input = document.querySelector<HTMLInputElement>('[data-library]');
+  const status = document.querySelector<HTMLElement>('[data-library-status]');
+  input?.addEventListener('change', async () => {
+    const files = [...(input.files ?? [])];
+    try {
+      for (const [index, file] of files.entries()) {
+        if (status) status.textContent = `Uploading ${index + 1} of ${files.length}...`;
+        await uploadPhoto(file);
+      }
+      location.reload();
+    } catch (error) {
+      if (status) status.textContent = error instanceof Error ? error.message : 'The upload failed.';
+    }
+  });
+</script>

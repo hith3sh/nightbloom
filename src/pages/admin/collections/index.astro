@@ -1,0 +1,172 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import Badge from '../../../components/admin/Badge.astro';
+import Pager from '../../../components/admin/Pager.astro';
+import { all, batch, stmt } from '../../../lib/db';
+import { paging } from '../../../lib/admin';
+import { mediaUrl } from '../../../lib/format';
+import { collectionCount, inCollection } from '../../../lib/catalog';
+
+const params = Astro.url.searchParams;
+const search = (params.get('q') ?? '').trim().toLowerCase();
+const filter = params.get('status') ?? 'all';
+const sort = params.get('sort') ?? 'position';
+const reorder = params.has('reorder');
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const ids = form.getAll('id').map(Number).filter(Boolean);
+  if (ids.length > 0) await batch(ids.map((id, position) => stmt('UPDATE collections SET position = ? WHERE id = ?', position, id)));
+  return Astro.redirect('/admin/collections/?saved=1');
+}
+
+// A collection without a cover shows the first photo of its newest product.
+const firstImage = `(SELECT i.image_key FROM products p JOIN product_images i ON i.product_id = p.id WHERE p.status <> 'archived' AND ${inCollection} ORDER BY p.created_at DESC, i.position LIMIT 1)`;
+type Row = { id: number; slug: string; name: string; image_key: string | null; kind: string; rule: string | null; status: string; products: number };
+const everything = await all<Row>(`SELECT c.id, c.slug, c.name, COALESCE(c.image_key, ${firstImage}) AS image_key, c.kind, c.rule, c.status, ${collectionCount} AS products FROM collections c ORDER BY c.position, c.name`);
+let rows = everything.filter((row) => (filter === 'all' || row.status === filter) && (!search || row.name.toLowerCase().includes(search)));
+if (sort === 'name') rows = [...rows].sort((a, b) => a.name.localeCompare(b.name));
+else if (sort === 'products') rows = [...rows].sort((a, b) => b.products - a.products);
+
+const assigned = (await all<{ n: number }>('SELECT COUNT(DISTINCT product_id) AS n FROM product_collections'))[0].n;
+const page = paging(Astro.url, rows.length, reorder ? 1000 : 6);
+const shown = rows.slice(page.offset, page.offset + page.size);
+---
+
+<Admin title="Collections" section="collections" crumbs={[{ label: 'Collections' }]} description="Organize the edits and categories your customers love.">
+  <Fragment slot="actions">
+    {
+      reorder ? (
+        <>
+          <a class="abtn" href="/admin/collections/">Discard</a>
+          <button class="abtn abtn--primary" type="submit" form="order">Save order</button>
+        </>
+      ) : (
+        <>
+          <a class="abtn" href="?reorder">Reorder collections</a>
+          <a class="abtn abtn--primary" href="/admin/collections/new/">Create collection</a>
+        </>
+      )
+    }
+  </Fragment>
+
+  {params.get('saved') && <p class="flash">The order is saved.</p>}
+  {params.get('deleted') && <p class="flash">The collection was deleted.</p>}
+
+  <div class="metrics">
+    <div class="metric"><p class="metric__label">Collections</p><p class="metric__value">{everything.length}</p></div>
+    <div class="metric"><p class="metric__label">Published</p><p class="metric__value">{everything.filter((row) => row.status === 'active').length}</p></div>
+    <div class="metric"><p class="metric__label">Drafts</p><p class="metric__value">{everything.filter((row) => row.status === 'draft').length}</p></div>
+    <div class="metric"><p class="metric__label">Products assigned</p><p class="metric__value">{assigned}</p></div>
+  </div>
+
+  {
+    reorder ? (
+      <form id="order" method="post" class="card">
+        <p class="card--pad muted">Use the arrows to move a collection. The order is used in the menu and on the home page.</p>
+        <ol data-order>
+          {everything.map((row) => (
+            <li class="order-row">
+              <input type="hidden" name="id" value={row.id} />
+              <span>{row.name}</span>
+              <button class="abtn abtn--sm" type="button" data-move="-1" aria-label={`Move ${row.name} up`}>↑</button>
+              <button class="abtn abtn--sm" type="button" data-move="1" aria-label={`Move ${row.name} down`}>↓</button>
+            </li>
+          ))}
+        </ol>
+      </form>
+    ) : (
+      <>
+        <form class="toolbar" style="padding:0">
+          <input type="search" name="q" value={search} placeholder="Search collections..." aria-label="Search collections" />
+          <select name="status" aria-label="Status" onchange="this.form.submit()">
+            <option value="all" selected={filter === 'all'}>All collections</option>
+            <option value="active" selected={filter === 'active'}>Published</option>
+            <option value="draft" selected={filter === 'draft'}>Drafts</option>
+          </select>
+          <select name="sort" aria-label="Sort" onchange="this.form.submit()">
+            <option value="position" selected={sort === 'position'}>Sort: Store order</option>
+            <option value="name" selected={sort === 'name'}>Sort: Name</option>
+            <option value="products" selected={sort === 'products'}>Sort: Products</option>
+          </select>
+        </form>
+
+        {shown.length === 0 && <p class="empty card">No collections found.</p>}
+        <ul class="grid">
+          {shown.map((row) => (
+            <li class="card">
+              <a href={`/admin/collections/${row.id}/`}>
+                {row.image_key ? <img src={mediaUrl(row.image_key, true)} alt="" loading="lazy" /> : <span class="grid__blank">No cover image</span>}
+              </a>
+              <div class="grid__body">
+                <div class="card__head" style="margin:0">
+                  <h2 class="card__title">{row.name}</h2>
+                  <Badge status={row.status} />
+                </div>
+                <p class="muted">{row.products} {row.products === 1 ? 'product' : 'products'} · {row.kind === 'automatic' ? 'Automatic' : 'Manual'} collection</p>
+                <a class="link" href={`/admin/collections/${row.id}/`}>Edit collection →</a>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div class="card"><Pager page={page} noun="collections" /></div>
+      </>
+    )
+  }
+</Admin>
+
+<style>
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
+
+  .grid .card {
+    overflow: hidden;
+  }
+
+  .grid img,
+  .grid__blank {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    aspect-ratio: 366 / 194;
+    background: var(--a-grey-bg);
+    color: var(--a-muted);
+    object-fit: cover;
+    object-position: center 20%;
+  }
+
+  .grid__body {
+    display: grid;
+    gap: 8px;
+    padding: 16px;
+  }
+
+  .order-row {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border-top: 1px solid var(--a-line);
+  }
+
+  @media (max-width: 1000px) {
+    .grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
+
+<script>
+  document.querySelector('[data-order]')?.addEventListener('click', (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLElement>('[data-move]');
+    const row = button?.closest('li');
+    if (!button || !row) return;
+    if (button.dataset.move === '-1') row.previousElementSibling && row.parentNode!.insertBefore(row, row.previousElementSibling);
+    else if (row.nextElementSibling) row.parentNode!.insertBefore(row.nextElementSibling, row);
+    button.focus();
+  });
+</script>

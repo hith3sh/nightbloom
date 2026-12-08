@@ -1,45 +1,4 @@
-// Site-wide settings. Edit the values here; all pages read them.
-
-export const site = {
-  name: 'Nightbloom',
-  url: 'https://nightbloom.lk',
-  tagline: 'Luxury lingerie in Sri Lanka',
-  description:
-    'Nightbloom is a Sri Lankan lingerie label. Explore lace bodysuits, bras, shapewear, sleepwear and bridal lingerie, and order directly on WhatsApp.',
-  locale: 'en_LK',
-  currency: 'LKR',
-
-  // Contact data from the Figma footer. Replace with the real values.
-  address: 'Malabe, Sri Lanka',
-  phoneDisplay: '+94 074 254 0610',
-  phoneE164: '+94742540610',
-  whatsapp: '94742540610',
-  email: 'hello@nightbloom.lk',
-  hours: 'Mon - Fri: 9:00 AM - 6:00 PM',
-
-  social: {
-    facebook: 'https://www.facebook.com/',
-    instagram: 'https://www.instagram.com/',
-    tiktok: 'https://www.tiktok.com/',
-  },
-
-  announcement: 'Free Shipping on orders over LKR 10,000/-',
-  // Shown below the header on inner pages. Set to '' to hide it.
-  notice: '',
-  marquee: 'Nightbloom Fantacy',
-};
-
-export const mainNav = [
-  { label: 'New Release', slug: 'new-release' },
-  { label: 'Lingerie', slug: 'lingerie' },
-  { label: 'Bras', slug: 'bras' },
-  { label: 'Shapewear', slug: 'shapewear' },
-  { label: 'For Him', slug: 'for-him' },
-  { label: 'Gifting', slug: 'gifting' },
-  { label: 'SALE', slug: 'sale' },
-];
-
-export const footerQuickLinks = mainNav.slice(0, 4);
+// Fixed storefront data and helpers. Contact details and page texts are in the database (see src/lib/site.ts).
 
 export const sizeGuide = {
   columns: ['Label Size', 'UK', 'Waist', 'Hips', 'Height'],
@@ -52,8 +11,8 @@ export const sizeGuide = {
   ] as { size: string; uk: string; waist: string; hips: string; height: string; rise?: string; inseam?: string }[],
 };
 
-export function whatsappLink(message: string) {
-  return `https://wa.me/${site.whatsapp}?text=${encodeURIComponent(message)}`;
+export function whatsappLink(number: string, message: string) {
+  return `https://wa.me/${number}?text=${encodeURIComponent(message)}`;
 }
 
 export function formatPrice(value: number) {

@@ -1,0 +1,15 @@
+---
+interface Props {
+  page: { from: number; to: number; total: number; prev: string | null; next: string | null };
+  noun?: string;
+}
+const { page, noun = 'records' } = Astro.props;
+---
+
+<div class="table-foot">
+  <span>Showing {page.from.toLocaleString()}–{page.to.toLocaleString()} of {page.total.toLocaleString()} {noun}</span>
+  <div>
+    <a class="abtn abtn--sm" href={page.prev ?? undefined} aria-disabled={page.prev ? undefined : 'true'}>Previous</a>
+    <a class="abtn abtn--sm" href={page.next ?? undefined} aria-disabled={page.next ? undefined : 'true'}>Next</a>
+  </div>
+</div>

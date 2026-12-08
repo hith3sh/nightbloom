@@ -1,0 +1,159 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import { first, run } from '../../../lib/db';
+import { text, flag, type PromotionRow } from '../../../lib/admin';
+import { money, parseMoney } from '../../../lib/format';
+
+const isNew = Astro.params.id === 'new';
+const id = isNew ? 0 : Number(Astro.params.id);
+const existing = isNew ? null : await first<PromotionRow>('SELECT * FROM promotions WHERE id = ?', id);
+if (!isNew && !existing) return Astro.redirect('/admin/promotions/');
+
+// Dates in the form are days in Sri Lanka time (UTC+5:30). A promotion starts at 00:00 and ends at 23:59:59.
+const toDay = (iso: string | null) => (iso ? new Date(new Date(iso).getTime() + 330 * 60_000).toISOString().slice(0, 10) : '');
+const fromDay = (day: string, end: boolean) => (day ? new Date(`${day}T${end ? '23:59:59' : '00:00:00'}+05:30`).toISOString().replace(/\.\d+Z$/, 'Z') : null);
+
+let v = {
+  kind: existing?.kind ?? 'code',
+  code: existing?.code ?? '',
+  title: existing?.title ?? '',
+  discountType: existing?.discount_type ?? 'percent',
+  value: existing ? (existing.discount_type === 'fixed' ? money(existing.value) : String(existing.value)) : '',
+  min: existing?.min_subtotal_cents ? money(existing.min_subtotal_cents) : '',
+  firstOnly: existing?.first_order_only ?? 0,
+  limit: existing?.usage_limit?.toString() ?? '',
+  starts: toDay(existing?.starts_at ?? null),
+  ends: toDay(existing?.ends_at ?? null),
+  enabled: existing?.enabled ?? 1,
+};
+const errors: string[] = [];
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  if (text(form, '_action') === 'delete' && existing) {
+    await run('DELETE FROM promotions WHERE id = ?', id);
+    return Astro.redirect('/admin/promotions/?deleted=1');
+  }
+  v = {
+    kind: text(form, 'kind') === 'automatic' ? 'automatic' : 'code',
+    code: text(form, 'code').toUpperCase().replace(/\s+/g, ''),
+    title: text(form, 'title'),
+    discountType: text(form, 'discount_type') as PromotionRow['discount_type'],
+    value: text(form, 'value'),
+    min: text(form, 'min'),
+    firstOnly: flag(form, 'first_only'),
+    limit: text(form, 'limit'),
+    starts: text(form, 'starts'),
+    ends: text(form, 'ends'),
+    enabled: flag(form, 'enabled'),
+  };
+  let value = 0;
+  if (!['percent', 'fixed', 'free_shipping'].includes(v.discountType)) errors.push('Select a discount.');
+  else if (v.discountType === 'percent') {
+    value = Number(v.value);
+    if (!Number.isInteger(value) || value < 1 || value > 100) errors.push('Give a percentage from 1 to 100.');
+  } else if (v.discountType === 'fixed') {
+    value = parseMoney(v.value) ?? 0;
+    if (value <= 0) errors.push('Give the discount amount in LKR.');
+  }
+  const min = v.min ? parseMoney(v.min) : 0;
+  if (min === null) errors.push('The minimum order is not a number.');
+  const limit = v.limit ? Number(v.limit) : null;
+  if (limit !== null && (!Number.isInteger(limit) || limit < 1)) errors.push('The usage limit must be a whole number.');
+  if (v.kind === 'code' && !/^[A-Z0-9_-]{3,30}$/.test(v.code)) errors.push('The code must have 3 to 30 letters or digits, without spaces.');
+  if (v.kind === 'automatic') v.code = '';
+  if (!v.title) errors.push('Give a short description, for example "10% off · First order only".');
+  if (v.starts && v.ends && v.starts > v.ends) errors.push('The end date is before the start date.');
+  if (v.code && (await first('SELECT 1 FROM promotions WHERE code = ? AND id <> ?', v.code, id))) errors.push(`The code ${v.code} is in use.`);
+
+  if (errors.length === 0) {
+    const fields = [v.code, v.title, v.kind, v.discountType, value, min ?? 0, v.kind === 'code' ? v.firstOnly : 0, limit, fromDay(v.starts, false), fromDay(v.ends, true), v.enabled];
+    if (isNew) {
+      await run(
+        'INSERT INTO promotions (code, title, kind, discount_type, value, min_subtotal_cents, first_order_only, usage_limit, starts_at, ends_at, enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ...fields,
+      );
+    } else {
+      await run(
+        'UPDATE promotions SET code = ?, title = ?, kind = ?, discount_type = ?, value = ?, min_subtotal_cents = ?, first_order_only = ?, usage_limit = ?, starts_at = ?, ends_at = ?, enabled = ? WHERE id = ?',
+        ...fields,
+        id,
+      );
+    }
+    return Astro.redirect('/admin/promotions/');
+  }
+}
+const title = isNew ? 'Create promotion' : 'Edit promotion';
+---
+
+<Admin title={title} section="promotions" crumbs={[{ label: 'Promotions', href: '/admin/promotions/' }, { label: title }]} description={existing ? existing.code || existing.title : undefined}>
+  <Fragment slot="actions">
+    <a class="abtn" href="/admin/promotions/">Discard</a>
+    <button class="abtn abtn--primary" type="submit" form="promotion">Save promotion</button>
+  </Fragment>
+
+  {errors.length > 0 && <div class="flash flash--error">{errors.map((error) => <p>{error}</p>)}</div>}
+
+  <form id="promotion" method="post" class="cols">
+    <div class="stack">
+      <section class="card card--pad stack">
+        <h2 class="card__title">Promotion</h2>
+        <label class="field">
+          <span>Type</span>
+          <select name="kind">
+            <option value="code" selected={v.kind === 'code'}>Code: the customer types it at the checkout</option>
+            <option value="automatic" selected={v.kind === 'automatic'}>Automatic: applies to each order that qualifies</option>
+          </select>
+        </label>
+        <label class="field"><span>Code</span><input name="code" value={v.code} placeholder="WELCOME10" style="text-transform:uppercase" /><small>Not used for an automatic promotion.</small></label>
+        <label class="field"><span>Description</span><input name="title" value={v.title} placeholder="10% off · First order only" required maxlength="120" /></label>
+      </section>
+
+      <section class="card card--pad stack">
+        <h2 class="card__title">Discount</h2>
+        <div class="field-row">
+          <label class="field">
+            <span>Discount</span>
+            <select name="discount_type">
+              <option value="percent" selected={v.discountType === 'percent'}>Percentage off</option>
+              <option value="fixed" selected={v.discountType === 'fixed'}>Amount off (LKR)</option>
+              <option value="free_shipping" selected={v.discountType === 'free_shipping'}>Free delivery</option>
+            </select>
+          </label>
+          <label class="field"><span>Value</span><input name="value" value={v.value} inputmode="decimal" placeholder="10" /><small>Not used for free delivery.</small></label>
+        </div>
+        <label class="field"><span>Minimum order (LKR)</span><input name="min" value={v.min} inputmode="decimal" placeholder="No minimum" /></label>
+        <label class="check"><input type="checkbox" name="first_only" checked={Boolean(v.firstOnly)} /> For the first order of a customer only (codes only)</label>
+      </section>
+    </div>
+
+    <div class="stack">
+      <section class="card card--pad stack">
+        <h2 class="card__title">Schedule and limits</h2>
+        <label class="check"><input type="checkbox" name="enabled" checked={Boolean(v.enabled)} /> Enabled</label>
+        <label class="field"><span>Start date</span><input type="date" name="starts" value={v.starts} /><small>Empty: starts now.</small></label>
+        <label class="field"><span>End date</span><input type="date" name="ends" value={v.ends} /><small>Empty: no end date.</small></label>
+        <label class="field"><span>Usage limit</span><input type="number" name="limit" value={v.limit} min="1" placeholder="Unlimited" /></label>
+      </section>
+      {
+        existing && (
+          <section class="card card--pad">
+            <h2 class="card__title" style="margin-bottom:12px">Performance</h2>
+            <div class="kv"><span>Uses</span><strong>{existing.used_count}</strong></div>
+            <div class="kv"><span>Discounts given</span><strong>LKR {money(existing.discount_given_cents)}</strong></div>
+            <div class="kv"><span>Attributed revenue</span><strong>LKR {money(existing.revenue_cents)}</strong></div>
+          </section>
+        )
+      }
+    </div>
+  </form>
+
+  {
+    existing && (
+      <form method="post" data-confirm="Delete this promotion?">
+        <input type="hidden" name="_action" value="delete" />
+        <button class="abtn abtn--danger" type="submit">Delete promotion</button>
+      </form>
+    )
+  }
+</Admin>

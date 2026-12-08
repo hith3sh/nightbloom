@@ -1,4 +1,5 @@
 ---
+import LogoMark from './LogoMark.astro';
 import logoFooter from '../assets/icons/logo-footer.svg';
 import pin from '../assets/icons/pin.svg';
 import phone from '../assets/icons/phone.svg';
@@ -7,7 +8,9 @@ import clock from '../assets/icons/clock.svg';
 import facebook from '../assets/icons/facebook.svg';
 import instagram from '../assets/icons/instagram.svg';
 import tiktok from '../assets/icons/tiktok.svg';
-import { site, footerQuickLinks } from '../data/site';
+
+const site = Astro.locals.site;
+const footerQuickLinks = site.nav.slice(0, 4);
 
 const year = new Date().getFullYear();
 ---
@@ -49,7 +52,7 @@ const year = new Date().getFullYear();
       </ul>
     </div>
 
-    <img class="footer__logo" src={logoFooter.src} width="826" height="182" alt="" loading="lazy" />
+    <LogoMark class="footer__logo" src={logoFooter.src} width={870} height={192} bleed={[45.42, 10.48, 49.58]} />
   </div>
 
   <div class="footer__bottom">
@@ -131,8 +134,9 @@ const year = new Date().getFullYear();
     text-decoration: underline;
   }
 
-  .footer__logo {
-    width: clamp(260px, 43vw, 826px);
+  .footer :global(.footer__logo) {
+    flex: none;
+    width: clamp(260px, 45.3vw, 870px);
   }
 
   .footer__bottom {
@@ -175,7 +179,7 @@ const year = new Date().getFullYear();
       gap: 32px;
     }
 
-    .footer__logo {
+    .footer :global(.footer__logo) {
       order: -1;
       width: 100%;
       margin-top: 8px;

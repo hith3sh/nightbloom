@@ -1,14 +1,15 @@
 ---
 import Base from '../layouts/Base.astro';
 import TextPage from '../components/TextPage.astro';
-import { site } from '../data/site';
+
+const site = Astro.locals.site;
 // PLACEHOLDER: replace with the real policy, then remove `noindex`.
 ---
 
 <Base title="Privacy Policy" noindex>
   <TextPage title="Privacy Policy">
     <p>
-      This page is in preparation. For questions about your personal data, write to
+      This page is in preparation. For questions about your personal data, write to{' '}
       <a href={`mailto:${site.email}`}>{site.email}</a>.
     </p>
   </TextPage>

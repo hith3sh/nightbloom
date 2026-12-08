@@ -1,0 +1,26 @@
+---
+import { hrefWith } from '../../lib/admin';
+
+interface Props {
+  /** Name of the query parameter. */
+  param?: string;
+  current: string;
+  tabs: { key: string; label: string; count?: number | string }[];
+  class?: string;
+}
+const { param = 'tab', current, tabs, class: className = 'tabs' } = Astro.props;
+---
+
+<nav class={className} aria-label="Filter">
+  {
+    tabs.map((tab, index) => (
+      <a
+        href={hrefWith(Astro.url, { [param]: index === 0 ? null : tab.key, page: null, saved: null })}
+        aria-current={tab.key === current ? 'true' : undefined}
+      >
+        {tab.label}
+        {tab.count !== undefined && <span>{tab.count}</span>}
+      </a>
+    ))
+  }
+</nav>

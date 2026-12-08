@@ -1,0 +1,198 @@
+---
+import Base from '../layouts/Base.astro';
+import '../styles/shop.css';
+import { readCart, clearCart, storefrontQuote } from '../lib/cart';
+import { createOrder } from '../lib/orders';
+import { paymentOptions, startCardPayment } from '../lib/payments';
+import { money, mediaUrl } from '../lib/format';
+
+const lines = readCart(Astro.cookies);
+if (lines.length === 0) return Astro.redirect('/cart/');
+
+const options = await paymentOptions();
+const methods = [
+  options.card && { value: 'card', label: 'Card payment', note: 'Visa, Mastercard and more, on the secure page of Dialog Pay Business.' },
+  options.cod && { value: 'cod', label: 'Cash on delivery', note: 'Pay in cash when the order arrives.' },
+  options.bank && { value: 'bank', label: 'Bank transfer', note: 'We show the bank details after you place the order.' },
+].filter((method): method is { value: 'card' | 'cod' | 'bank'; label: string; note: string } => Boolean(method));
+
+const values: Record<'name' | 'email' | 'phone' | 'address1' | 'address2' | 'city' | 'postal' | 'note' | 'promo' | 'payment', string> = {
+  name: '', email: '', phone: '', address1: '', address2: '', city: '', postal: '', note: '', promo: '', payment: methods[0]?.value ?? '',
+};
+const errors: string[] = [];
+
+let q = await storefrontQuote(lines);
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  for (const key of Object.keys(values) as (keyof typeof values)[]) {
+    values[key] = String(form.get(key) ?? '').trim().slice(0, key === 'note' ? 500 : 200);
+  }
+  values.email = values.email.toLowerCase();
+  values.promo = values.promo.toUpperCase();
+  q = await storefrontQuote(lines, values.promo, { email: values.email, phone: values.phone });
+
+  if (form.get('_action') === 'apply') errors.push(...q.errors);
+  if (form.get('_action') === 'place') {
+    if (!values.name) errors.push('Give your name.');
+    if (values.phone.replace(/\D/g, '').length < 9) errors.push('Give a phone number that we can call, for example 077 123 4567.');
+    if (values.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(values.email)) errors.push('The email address is not correct.');
+    if (!values.address1) errors.push('Give the delivery address.');
+    if (!values.city) errors.push('Give the city.');
+    const method = methods.find((item) => item.value === values.payment);
+    if (!method) errors.push('Select a payment method.');
+    errors.push(...q.errors);
+
+    if (errors.length === 0 && method) {
+      const order = await createOrder(q, {
+        name: values.name,
+        email: values.email,
+        phone: values.phone,
+        address1: values.address1,
+        address2: values.address2,
+        city: values.city,
+        postal: values.postal,
+        note: values.note,
+        paymentMethod: method.value,
+        paid: false,
+        author: '',
+      });
+      clearCart(Astro.cookies);
+      const orderPage = `/order/${order.token}/`;
+      if (method.value !== 'card') return Astro.redirect(orderPage);
+      try {
+        const url = await startCardPayment({ id: order.id, number: order.number, access_token: order.token, total_cents: q.total }, Astro.url.origin);
+        return new Response(null, { status: 303, headers: { Location: url } });
+      } catch (error) {
+        console.error('Genie: could not start the payment', error);
+        return Astro.redirect(`${orderPage}?payment=error`);
+      }
+    }
+  }
+}
+---
+
+<Base title="Checkout" noindex>
+  <div class="container shop">
+    <h1 class="shop__title">Checkout</h1>
+    {errors.length > 0 && <div class="shop__error">{errors.map((text) => <p>{text}</p>)}</div>}
+
+    <form method="post" class="shop__cols">
+      <div class="checkout">
+        <fieldset class="fields">
+          <legend>Contact</legend>
+          <label class="field"><span>Full name</span><input name="name" value={values.name} autocomplete="name" required maxlength="200" /></label>
+          <div class="field-row">
+            <label class="field"><span>Phone</span><input name="phone" type="tel" value={values.phone} autocomplete="tel" required maxlength="40" /></label>
+            <label class="field"><span>Email (optional)</span><input name="email" type="email" value={values.email} autocomplete="email" maxlength="200" /></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="fields">
+          <legend>Delivery address</legend>
+          <label class="field"><span>Address</span><input name="address1" value={values.address1} autocomplete="address-line1" required maxlength="200" /></label>
+          <label class="field"><span>Apartment, suite (optional)</span><input name="address2" value={values.address2} autocomplete="address-line2" maxlength="200" /></label>
+          <div class="field-row">
+            <label class="field"><span>City</span><input name="city" value={values.city} autocomplete="address-level2" required maxlength="200" /></label>
+            <label class="field"><span>Postal code (optional)</span><input name="postal" value={values.postal} autocomplete="postal-code" maxlength="20" /></label>
+          </div>
+          <p class="fields__note">We deliver in Sri Lanka only, in discreet packaging.</p>
+          <label class="field"><span>Note for us (optional)</span><textarea name="note" rows="3" maxlength="500">{values.note}</textarea></label>
+        </fieldset>
+
+        <fieldset class="fields">
+          <legend>Payment</legend>
+          {methods.length === 0 && <p>Online orders are closed now. Order on WhatsApp.</p>}
+          {
+            methods.map((method) => (
+              <label class="choice">
+                <input type="radio" name="payment" value={method.value} checked={values.payment === method.value} required />
+                <span>
+                  <strong>{method.label}</strong>
+                  <small>{method.note}</small>
+                </span>
+              </label>
+            ))
+          }
+        </fieldset>
+      </div>
+
+      <aside class="summary">
+        <ul class="mini">
+          {
+            q.lines.map((line) => (
+              <li>
+                {line.image_key ? <img src={mediaUrl(line.image_key, true)} width="56" height="74" alt="" loading="lazy" /> : <span class="mini__blank" />}
+                <span>
+                  {line.name}
+                  <small>{[line.label, `× ${line.quantity}`].filter(Boolean).join(' · ')}</small>
+                </span>
+                <span>LKR {money(line.price_cents * line.quantity)}</span>
+              </li>
+            ))
+          }
+        </ul>
+        <div class="promo">
+          <input name="promo" value={values.promo} placeholder="Promo code" aria-label="Promo code" maxlength="40" />
+          <button class="btn" name="_action" value="apply" formnovalidate>Apply</button>
+        </div>
+        <div class="summary__row"><span>Subtotal</span><span>LKR {money(q.subtotal)}</span></div>
+        {q.discount > 0 && <div class="summary__row"><span>Discount{q.promo ? ` (${q.promo.code})` : ''}</span><span>− LKR {money(q.discount)}</span></div>}
+        <div class="summary__row"><span>Delivery</span><span>{q.shipping === 0 ? 'Free' : `LKR ${money(q.shipping)}`}</span></div>
+        <div class="summary__row summary__row--total"><span>Total</span><span>LKR {money(q.total)}</span></div>
+        <button class="btn btn--white btn--block" name="_action" value="place" disabled={methods.length === 0}>Place order</button>
+        <a class="summary__link" href="/cart/">Back to cart</a>
+      </aside>
+    </form>
+  </div>
+</Base>
+
+<style>
+  .checkout {
+    display: grid;
+    gap: 32px;
+  }
+
+  .mini {
+    display: grid;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 0.5px solid #444;
+  }
+
+  .mini li {
+    display: grid;
+    grid-template-columns: 56px minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    font-size: 13px;
+  }
+
+  .mini img,
+  .mini__blank {
+    width: 56px;
+    height: 74px;
+    object-fit: cover;
+    background: var(--chip);
+  }
+
+  .mini small {
+    display: block;
+    color: #aaa;
+  }
+
+  .promo {
+    display: flex;
+    gap: 8px;
+  }
+
+  .promo input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .promo .btn {
+    padding: 10px 16px;
+    font-size: 13px;
+  }
+</style>

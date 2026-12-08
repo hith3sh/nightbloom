@@ -1,0 +1,207 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import Badge from '../../../components/admin/Badge.astro';
+import Pager from '../../../components/admin/Pager.astro';
+import Tabs from '../../../components/admin/Tabs.astro';
+import { all, first, batch, stmt, getSetting } from '../../../lib/db';
+import { csv, parseCsv, paging, text } from '../../../lib/admin';
+import { mediaUrl } from '../../../lib/format';
+import type { CheckoutSettings } from '../../../lib/orders';
+
+const params = Astro.url.searchParams;
+const tab = params.get('tab') ?? 'all';
+const search = (params.get('q') ?? '').trim();
+const sort = params.get('sort') ?? 'product';
+const lowLevel = (await getSetting<CheckoutSettings>('checkout'))?.lowStockLevel ?? 5;
+
+let message = params.get('saved') ? 'The stock is saved.' : '';
+const errors: string[] = [];
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const changes: { where: 'id' | 'sku'; key: string | number; onHand: number | null; incoming: number | null }[] = [];
+
+  if (text(form, '_action') === 'import') {
+    // CSV with a header row. Columns: SKU, On hand, and optionally Incoming.
+    const file = form.get('file');
+    const rows = file instanceof File ? parseCsv(await file.text()) : [];
+    const header = (rows.shift() ?? []).map((cell) => cell.trim().toLowerCase());
+    const skuAt = header.indexOf('sku');
+    const handAt = header.indexOf('on hand');
+    const incomingAt = header.indexOf('incoming');
+    if (skuAt < 0 || handAt < 0) errors.push('The file needs the columns "SKU" and "On hand". Export the inventory to get an example.');
+    for (const row of errors.length ? [] : rows) {
+      const onHand = Number(row[handAt]);
+      const incoming = incomingAt >= 0 && row[incomingAt]?.trim() ? Number(row[incomingAt]) : null;
+      if (!Number.isInteger(onHand) || onHand < 0 || (incoming !== null && (!Number.isInteger(incoming) || incoming < 0))) {
+        errors.push(`${row[skuAt]}: the quantity is not a whole number.`);
+        continue;
+      }
+      changes.push({ where: 'sku', key: row[skuAt].trim(), onHand, incoming });
+    }
+  } else {
+    const ids = form.getAll('id').map(Number);
+    const hand = form.getAll('on_hand').map(Number);
+    const incoming = form.getAll('incoming').map(Number);
+    ids.forEach((id, index) => {
+      if (Number.isInteger(hand[index]) && hand[index] >= 0 && Number.isInteger(incoming[index]) && incoming[index] >= 0) {
+        changes.push({ where: 'id', key: id, onHand: hand[index], incoming: incoming[index] });
+      } else errors.push('A quantity is not a whole number.');
+    });
+  }
+
+  if (errors.length === 0 && changes.length > 0) {
+    // The stock on hand cannot go below the units in open orders.
+    const results = await batch(
+      changes.map((change) =>
+        stmt(
+          `UPDATE variants SET on_hand = MAX(?, committed), incoming = COALESCE(?, incoming) WHERE ${change.where} = ?`,
+          change.onHand,
+          change.incoming,
+          change.key,
+        ),
+      ),
+    );
+    const updated = results.reduce((sum, result) => sum + (result.meta.changes ?? 0), 0);
+    if (text(form, '_action') === 'import') message = `${updated} of ${changes.length} rows updated.`;
+    else return Astro.redirect(Astro.url.pathname + Astro.url.search.replace(/[?&]saved=1/, '') + (Astro.url.search ? '&' : '?') + 'saved=1');
+  }
+}
+
+const available = '(v.on_hand - v.committed)';
+const where = ["p.status <> 'archived'"];
+const args: (string | number)[] = [];
+if (tab === 'low') (where.push(`${available} > 0 AND ${available} <= ?`), args.push(lowLevel));
+else if (tab === 'out') where.push(`${available} <= 0`);
+else if (tab === 'incoming') where.push('v.incoming > 0');
+if (search) (where.push('(p.name LIKE ? OR v.sku LIKE ?)'), args.push(`%${search}%`, `%${search}%`));
+const order = { product: 'p.name, v.position', sku: 'v.sku', low: `${available}, p.name`, high: `${available} DESC, p.name` }[sort] ?? 'p.name, v.position';
+
+const select = `SELECT v.id, v.sku, v.colour_name, v.size, v.on_hand, v.committed, v.incoming, p.id AS product_id, p.name,
+  (SELECT image_key FROM product_images WHERE product_id = p.id ORDER BY position LIMIT 1) AS image_key
+  FROM variants v JOIN products p ON p.id = v.product_id WHERE ${where.join(' AND ')} ORDER BY ${order}`;
+type Row = { id: number; sku: string; colour_name: string; size: string; on_hand: number; committed: number; incoming: number; product_id: number; name: string; image_key: string | null };
+
+if (params.get('export') === 'csv') {
+  const rows = await all<Row>(select, ...args);
+  return csv(
+    'nightbloom-inventory.csv',
+    ['SKU', 'Product', 'Variant', 'On hand', 'Committed', 'Available', 'Incoming'],
+    rows.map((row) => [row.sku, row.name, [row.colour_name, row.size].filter(Boolean).join(' / '), row.on_hand, row.committed, row.on_hand - row.committed, row.incoming]),
+  );
+}
+
+const counts = (await first<{ units: number; low: number; out: number; incoming: number }>(
+  `SELECT COALESCE(SUM(v.on_hand), 0) AS units, COALESCE(SUM(${available} > 0 AND ${available} <= ?), 0) AS low,
+     COALESCE(SUM(${available} <= 0), 0) AS out, COALESCE(SUM(v.incoming), 0) AS incoming
+   FROM variants v JOIN products p ON p.id = v.product_id WHERE p.status <> 'archived'`,
+  lowLevel,
+))!;
+const total = (await first<{ n: number }>(`SELECT COUNT(*) AS n FROM variants v JOIN products p ON p.id = v.product_id WHERE ${where.join(' AND ')}`, ...args))!.n;
+const page = paging(Astro.url, total);
+const rows = await all<Row>(`${select} LIMIT ? OFFSET ?`, ...args, page.size, page.offset);
+---
+
+<Admin title="Inventory" section="inventory" crumbs={[{ label: 'Inventory' }]} description="Track available stock and keep every size ready to sell.">
+  <Fragment slot="actions">
+    <a class="abtn" href="?export=csv">Export</a>
+    <form method="post" enctype="multipart/form-data">
+      <input type="hidden" name="_action" value="import" />
+      <label class="abtn" style="cursor:pointer">
+        Import stock
+        <input class="sr-only" type="file" name="file" accept=".csv,text/csv" onchange="this.form.submit()" />
+      </label>
+    </form>
+    <button class="abtn abtn--primary" type="submit" form="stock">Adjust stock</button>
+  </Fragment>
+
+  {message && errors.length === 0 && <p class="flash">{message}</p>}
+  {errors.length > 0 && <div class="flash flash--error">{errors.slice(0, 8).map((error) => <p>{error}</p>)}</div>}
+
+  <div class="metrics">
+    <div class="metric"><p class="metric__label">Units on hand</p><p class="metric__value">{counts.units.toLocaleString()}</p></div>
+    <div class="metric"><p class="metric__label">Low-stock variants</p><p class="metric__value">{counts.low}</p></div>
+    <div class="metric"><p class="metric__label">Out of stock</p><p class="metric__value">{counts.out}</p></div>
+    <div class="metric"><p class="metric__label">Incoming units</p><p class="metric__value">{counts.incoming.toLocaleString()}</p></div>
+  </div>
+
+  <section class="card">
+    <Tabs
+      current={tab}
+      tabs={[
+        { key: 'all', label: 'All inventory' },
+        { key: 'low', label: 'Low stock', count: counts.low },
+        { key: 'out', label: 'Out of stock', count: counts.out },
+        { key: 'incoming', label: 'Incoming' },
+      ]}
+    />
+    <form class="toolbar">
+      {tab !== 'all' && <input type="hidden" name="tab" value={tab} />}
+      <input type="search" name="q" value={search} placeholder="Search inventory..." aria-label="Search inventory" />
+      <select name="sort" aria-label="Sort" onchange="this.form.submit()">
+        <option value="product" selected={sort === 'product'}>Sort: Product</option>
+        <option value="sku" selected={sort === 'sku'}>Sort: SKU</option>
+        <option value="low" selected={sort === 'low'}>Sort: Available, low to high</option>
+        <option value="high" selected={sort === 'high'}>Sort: Available, high to low</option>
+      </select>
+      <button class="abtn" type="submit">Filter</button>
+    </form>
+
+    <form id="stock" method="post">
+      {
+        rows.length === 0 ? (
+          <p class="empty">No variants found.</p>
+        ) : (
+          <table class="table">
+            <thead>
+              <tr><th>Product / variant</th><th>SKU</th><th>On hand</th><th>Committed</th><th>Incoming</th><th>Available</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const left = row.on_hand - row.committed;
+                return (
+                  <tr>
+                    <td>
+                      <div class="cell-product">
+                        {row.image_key ? <img class="thumb" src={mediaUrl(row.image_key, true)} alt="" loading="lazy" /> : <span class="thumb" />}
+                        <div>
+                          <a class="table__main" href={`/admin/products/${row.product_id}/`}>{row.name}</a>
+                          <span class="sub">{[row.colour_name, row.size].filter(Boolean).join(' / ') || 'One size'}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td>{row.sku}</td>
+                    <td>
+                      <input type="hidden" name="id" value={row.id} />
+                      <input class="qty" type="number" name="on_hand" value={row.on_hand} min={row.committed} aria-label={`Units on hand, ${row.sku}`} />
+                    </td>
+                    <td>{row.committed}</td>
+                    <td><input class="qty" type="number" name="incoming" value={row.incoming} min="0" aria-label={`Incoming units, ${row.sku}`} /></td>
+                    <td><Badge status="stock" label={`${left} available`} tone={left <= 0 ? 'red' : left <= lowLevel ? 'amber' : 'green'} /></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )
+      }
+    </form>
+    <Pager page={page} />
+  </section>
+
+  <p class="note">
+    Change the quantities in the table, then select "Adjust stock". Committed units are in orders that are not fulfilled yet.
+    A variant is low when {lowLevel} or fewer are available.
+  </p>
+</Admin>
+
+<style>
+  .qty {
+    width: 84px;
+    height: 36px;
+    padding: 0 8px;
+    border: 1px solid var(--a-line);
+    border-radius: 6px;
+    background: var(--a-card);
+  }
+</style>

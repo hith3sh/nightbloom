@@ -1,9 +1,12 @@
 ---
 interface Props {
-  text: string;
+  /** Phrases shown one after the other, each with a star before it. */
+  phrases: string[];
 }
-const { text } = Astro.props;
-const items = Array.from({ length: 12 });
+const { phrases } = Astro.props;
+// Enough copies to fill a wide screen. The track has two equal groups for a continuous loop.
+const copies = Math.max(2, Math.ceil(12 / phrases.length));
+const items = Array.from({ length: copies }).flatMap(() => phrases);
 ---
 
 <div class="marquee" aria-hidden="true">
@@ -11,10 +14,10 @@ const items = Array.from({ length: 12 });
     {
       [0, 1].map(() => (
         <ul class="marquee__group">
-          {items.map(() => (
+          {items.map((phrase) => (
             <li>
               <span class="star" />
-              {text}
+              {phrase}
             </li>
           ))}
         </ul>
@@ -35,7 +38,7 @@ const items = Array.from({ length: 12 });
     display: flex;
     width: max-content;
     height: 100%;
-    animation: marquee 40s linear infinite;
+    animation: marquee 60s linear infinite;
   }
 
   .marquee__group {
@@ -49,10 +52,10 @@ const items = Array.from({ length: 12 });
     align-items: center;
     gap: 18px;
     padding-right: 19px;
-    font-family: var(--font-marquee);
     font-size: 32px;
+    font-weight: 700;
     line-height: 1;
-    text-transform: none;
+    text-transform: uppercase;
     white-space: nowrap;
   }
 
@@ -81,15 +84,21 @@ const items = Array.from({ length: 12 });
     }
   }
 
+  @media (prefers-reduced-motion: reduce) {
+    .marquee__track {
+      animation: none;
+    }
+  }
+
   @media (max-width: 760px) {
     .marquee {
       height: 44px;
     }
 
     .marquee li {
-      gap: 12px;
-      padding-right: 12px;
-      font-size: 20px;
+      gap: 10px;
+      padding-right: 10px;
+      font-size: 16px;
     }
 
     .star {

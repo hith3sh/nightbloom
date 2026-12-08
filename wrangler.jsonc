@@ -1,16 +1,34 @@
 {
-  // Cloudflare Workers, static assets only. Deploy with: npm run deploy
+  // Cloudflare Workers: Astro server + static assets + D1 database + R2 media bucket.
+  // Deploy with: npm run deploy
   "name": "nightbloom",
   "account_id": "f84d0405e6cdc8ab22db063431c25324",
+  "main": "./src/worker.ts",
   "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "routes": [
     { "pattern": "nightbloom.lk", "custom_domain": true },
     { "pattern": "www.nightbloom.lk", "custom_domain": true }
   ],
   "assets": {
-    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/video/*"],
     "html_handling": "force-trailing-slash",
     "not_found_handling": "404-page"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nightbloom",
+      "database_id": "c3cbdfd6-b073-4207-ac64-fe63b417c128",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "nightbloom-media" }],
+  // Card payments (src/lib/genie.ts). The API key is a secret: npx wrangler secret put GENIE_API_KEY
+  // Set GENIE_MODE to "production" when the live merchant account and its key are ready.
+  "vars": { "GENIE_MODE": "sandbox" },
+  // Every 15 minutes: cancel card orders that are not paid in time (src/lib/payments.ts).
+  "triggers": { "crons": ["*/15 * * * *"] }
 }

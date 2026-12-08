@@ -1,11 +1,12 @@
 ---
-import { Image } from 'astro:assets';
-import { favoriteCategories } from '../data/categories';
+import { allCollections } from '../lib/catalog';
+import { mediaUrl } from '../lib/format';
 
 interface Props {
   small?: boolean;
 }
 const { small = false } = Astro.props;
+const favoriteCategories = (await allCollections()).filter((collection) => collection.favorite);
 ---
 
 <section class="section favorites">
@@ -18,15 +19,16 @@ const { small = false } = Astro.props;
       {
         favoriteCategories.map(
           (category) =>
-            category.image && (
+            category.imageKey && (
               <li>
                 <a class="tile" href={`/category/${category.slug}/`}>
-                  <Image
-                    src={category.image}
-                    alt=""
-                    widths={[300, 420, 640, 840]}
+                  <img
+                    src={mediaUrl(category.imageKey, true)}
+                    srcset={`${mediaUrl(category.imageKey, true)} 640w, ${mediaUrl(category.imageKey)} 1600w`}
                     sizes="(max-width: 760px) 74vw, (max-width: 1100px) 50vw, 22vw"
+                    alt=""
                     loading="lazy"
+                    decoding="async"
                   />
                   <span class="tile__label">{category.name}</span>
                   <span class="tile__cta btn btn--white" aria-hidden="true">

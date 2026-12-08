@@ -1,0 +1,106 @@
+---
+import '@fontsource/italiana/400.css';
+import '../../styles/admin.css';
+import { first } from '../../lib/db';
+import { createSession, loginBlocked, recordFailedLogin, verifyPassword } from '../../lib/auth';
+
+// Only local paths are accepted, so that the login cannot send a person to another site.
+const safeNext = (value: string | null) => (value && /^\/admin(\/[\w\-/]*)?$/.test(value) ? value : '/admin/');
+const next = safeNext(Astro.url.searchParams.get('next'));
+
+if (Astro.locals.admin) return Astro.redirect(next);
+
+let error = '';
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const email = String(form.get('email') ?? '').trim();
+  const password = String(form.get('password') ?? '');
+  const ip = Astro.request.headers.get('CF-Connecting-IP') ?? Astro.clientAddress ?? 'unknown';
+
+  if (await loginBlocked(ip)) {
+    error = 'Too many wrong attempts. Try again in 15 minutes.';
+  } else {
+    const user = await first<{ id: number; password_hash: string }>(
+      'SELECT id, password_hash FROM admin_users WHERE email = ?',
+      email,
+    );
+    // The hash is checked also when the user does not exist, so that the time does not show which emails exist.
+    const ok = await verifyPassword(
+      password,
+      user?.password_hash ?? 'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    );
+    if (user && ok) {
+      await createSession(Astro.cookies, user.id, Astro.url.protocol === 'https:');
+      return Astro.redirect(safeNext(String(form.get('next') ?? '')));
+    }
+    await recordFailedLogin(ip);
+    error = 'The email or the password is not correct.';
+  }
+}
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Sign in | Nightbloom admin</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  </head>
+  <body class="login">
+    <main class="login__card card">
+      <p class="login__brand">NIGHTBLOOM</p>
+      <p class="login__sub">STORE ADMIN</p>
+      <h1>Sign in</h1>
+      {error && <p class="flash flash--error">{error}</p>}
+      <form method="post" class="stack">
+        <input type="hidden" name="next" value={next} />
+        <label class="field">
+          <span>Email</span>
+          <input type="email" name="email" autocomplete="username" required autofocus />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input type="password" name="password" autocomplete="current-password" required />
+        </label>
+        <button class="abtn abtn--primary" type="submit">Sign in</button>
+      </form>
+    </main>
+  </body>
+</html>
+
+<style>
+  .login {
+    display: grid;
+    place-items: center;
+    min-height: 100vh;
+    padding: 16px;
+    background: #0a0a0a;
+  }
+
+  .login__card {
+    display: grid;
+    gap: 16px;
+    width: min(400px, 100%);
+    padding: 32px;
+  }
+
+  .login__brand {
+    font-family: 'Italiana', serif;
+    font-size: 28px;
+    letter-spacing: 3px;
+    line-height: 1;
+  }
+
+  .login__sub {
+    margin-top: -12px;
+    color: var(--a-gold);
+    font-size: 11px;
+    letter-spacing: 2px;
+  }
+
+  h1 {
+    font-size: 22px;
+  }
+</style>

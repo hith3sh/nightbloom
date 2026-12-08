@@ -1,0 +1,127 @@
+---
+import Admin from '../../../layouts/Admin.astro';
+import Badge from '../../../components/admin/Badge.astro';
+import Pager from '../../../components/admin/Pager.astro';
+import Tabs from '../../../components/admin/Tabs.astro';
+import { all, first } from '../../../lib/db';
+import { csv, paging, paymentMethods } from '../../../lib/admin';
+import { money, orderNumber, dateTimeText } from '../../../lib/format';
+
+const params = Astro.url.searchParams;
+const tab = params.get('tab') ?? 'all';
+const search = (params.get('q') ?? '').trim();
+const sort = params.get('sort') ?? 'newest';
+
+const where = ['1 = 1'];
+const args: (string | number)[] = [];
+if (tab === 'unfulfilled') where.push("fulfillment_status IN ('unfulfilled', 'on_hold')");
+else if (tab === 'unpaid') where.push("payment_status = 'pending' AND fulfillment_status <> 'cancelled'");
+else if (tab === 'returns') where.push("fulfillment_status IN ('return_requested', 'returned')");
+if (search) {
+  const number = Number(search.replace(/\D/g, '')) || -1;
+  where.push('(name LIKE ? OR email LIKE ? OR phone LIKE ? OR number = ?)');
+  args.push(`%${search}%`, `%${search}%`, `%${search}%`, number);
+}
+const order = { newest: 'created_at DESC', oldest: 'created_at', high: 'total_cents DESC', low: 'total_cents' }[sort] ?? 'created_at DESC';
+const select = `SELECT id, number, name, email, phone, city, payment_method, payment_status, fulfillment_status, total_cents, created_at
+  FROM orders WHERE ${where.join(' AND ')} ORDER BY ${order}`;
+type Row = { id: number; number: number; name: string; email: string; phone: string; city: string; payment_method: string; payment_status: string; fulfillment_status: string; total_cents: number; created_at: string };
+
+if (params.get('export') === 'csv') {
+  const rows = await all<Row>(select, ...args);
+  return csv(
+    'nightbloom-orders.csv',
+    ['Order', 'Date', 'Customer', 'Email', 'Phone', 'City', 'Payment method', 'Payment', 'Fulfillment', 'Total (LKR)'],
+    rows.map((row) => [orderNumber(row.number), row.created_at, row.name, row.email, row.phone, row.city, paymentMethods[row.payment_method], row.payment_status, row.fulfillment_status, (row.total_cents / 100).toFixed(2)]),
+  );
+}
+
+const monthAgo = new Date(Date.now() - 30 * 86_400_000).toISOString();
+const twoMonthsAgo = new Date(Date.now() - 60 * 86_400_000).toISOString();
+const counts = (await first<{ total: number; month: number; previous: number; to_fulfill: number; unpaid: number; returns: number }>(
+  `SELECT COUNT(*) AS total, COALESCE(SUM(created_at >= ?), 0) AS month, COALESCE(SUM(created_at >= ? AND created_at < ?), 0) AS previous,
+     COALESCE(SUM(fulfillment_status IN ('unfulfilled', 'on_hold')), 0) AS to_fulfill,
+     COALESCE(SUM(payment_status = 'pending' AND fulfillment_status <> 'cancelled'), 0) AS unpaid,
+     COALESCE(SUM(fulfillment_status = 'return_requested'), 0) AS returns FROM orders`,
+  monthAgo,
+  twoMonthsAgo,
+  monthAgo,
+))!;
+const change = counts.previous > 0 ? ((counts.month - counts.previous) / counts.previous) * 100 : null;
+const total = (await first<{ n: number }>(`SELECT COUNT(*) AS n FROM orders WHERE ${where.join(' AND ')}`, ...args))!.n;
+const page = paging(Astro.url, total);
+const rows = await all<Row>(`${select} LIMIT ? OFFSET ?`, ...args, page.size, page.offset);
+---
+
+<Admin title="Orders" section="orders" crumbs={[{ label: 'Orders' }]} description="Review payments, prepare shipments and follow every order.">
+  <Fragment slot="actions">
+    <a class="abtn" href={`?tab=${tab}&export=csv`}>Export</a>
+    <a class="abtn abtn--primary" href="/admin/orders/new/">Create order</a>
+  </Fragment>
+
+  <div class="metrics">
+    <div class="metric">
+      <p class="metric__label">Orders in the last 30 days</p>
+      <p class="metric__value">
+        {counts.month}
+        {change !== null && <span class="metric__note" style={change < 0 ? 'color:var(--a-red)' : ''}>{change >= 0 ? '+' : ''}{change.toFixed(1)}%</span>}
+      </p>
+    </div>
+    <div class="metric"><p class="metric__label">To fulfill</p><p class="metric__value">{counts.to_fulfill}</p></div>
+    <div class="metric"><p class="metric__label">Payment pending</p><p class="metric__value">{counts.unpaid}</p></div>
+    <div class="metric"><p class="metric__label">Returns requested</p><p class="metric__value">{counts.returns}</p></div>
+  </div>
+
+  <section class="card">
+    <Tabs
+      current={tab}
+      tabs={[
+        { key: 'all', label: 'All orders', count: counts.total },
+        { key: 'unfulfilled', label: 'Unfulfilled', count: counts.to_fulfill },
+        { key: 'unpaid', label: 'Unpaid', count: counts.unpaid },
+        { key: 'returns', label: 'Returns', count: counts.returns },
+      ]}
+    />
+    <form class="toolbar">
+      {tab !== 'all' && <input type="hidden" name="tab" value={tab} />}
+      <input type="search" name="q" value={search} placeholder="Search orders..." aria-label="Search orders" />
+      <select name="sort" aria-label="Sort" onchange="this.form.submit()">
+        <option value="newest" selected={sort === 'newest'}>Sort: Newest</option>
+        <option value="oldest" selected={sort === 'oldest'}>Sort: Oldest</option>
+        <option value="high" selected={sort === 'high'}>Sort: Total, high to low</option>
+        <option value="low" selected={sort === 'low'}>Sort: Total, low to high</option>
+      </select>
+      <button class="abtn" type="submit">Filter</button>
+    </form>
+    {
+      rows.length === 0 ? (
+        <p class="empty">No orders found. Use "Create order" to record an order from WhatsApp or the phone.</p>
+      ) : (
+        <table class="table">
+          <thead>
+            <tr><th>Order</th><th>Customer</th><th>Payment</th><th>Fulfillment</th><th class="num">Total (LKR)</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr>
+                <td>
+                  <a class="table__main" href={`/admin/orders/${row.id}/`}>{orderNumber(row.number)}</a>
+                  <span class="sub">{dateTimeText(row.created_at)}</span>
+                </td>
+                <td>{row.name}</td>
+                <td>
+                  <Badge status={row.payment_status} />
+                  {row.payment_status === 'pending' && <span class="sub">{paymentMethods[row.payment_method]}</span>}
+                </td>
+                <td><Badge status={row.fulfillment_status} /></td>
+                <td class="num">{money(row.total_cents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )
+    }
+    <Pager page={page} />
+  </section>
+  <p class="note">All prices in LKR.</p>
+</Admin>

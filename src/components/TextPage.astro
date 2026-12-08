@@ -1,33 +1,97 @@
 ---
+import Photo from './Photo.astro';
+import Benefits from './Benefits.astro';
+
 interface Props {
   title: string;
+  /** Line below the title in the banner. */
+  tagline?: string;
 }
-const { title } = Astro.props;
+const { title, tagline = 'Little Something Special. Little Secret for You.' } = Astro.props;
 ---
 
 <div class="text-page">
   <div class="container">
-    <h1 class="section-title">{title}</h1>
+    <header class="text-page__banner">
+      <Photo name="page-banner"
+        alt=""
+        sizes="(max-width: 760px) 100vw, 88vw"
+        loading="eager"
+      />
+      <div class="text-page__heading">
+        <h1>{title}</h1>
+        {tagline && <p>{tagline}</p>}
+      </div>
+    </header>
     <div class="text-page__body">
       <slot />
     </div>
   </div>
 </div>
 
+<Benefits />
+
 <style>
   .text-page {
     min-height: 60vh;
-    padding-block: clamp(32px, 4.2vw, 80px);
+    padding-block: clamp(16px, 2.2vw, 42px) clamp(40px, 4.2vw, 80px);
+  }
+
+  .text-page__banner {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    min-height: clamp(200px, 14.43vw, 277px);
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  .text-page__banner :global(img) {
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 45%;
+  }
+
+  .text-page__banner::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: linear-gradient(to top, #000, rgba(0, 0, 0, 0));
+  }
+
+  .text-page__heading {
+    display: grid;
+    gap: 12px;
+    padding: 24px 16px;
+    text-align: center;
+  }
+
+  .text-page__heading h1 {
+    font-family: var(--font-display);
+    font-size: clamp(30px, 2.1vw, 40px);
+    font-weight: 400;
+    line-height: 1.15;
+    text-transform: capitalize;
+  }
+
+  .text-page__heading p {
+    color: var(--yellow-100);
+    font-size: clamp(13px, 0.84vw, 16px);
+    letter-spacing: 0.6px;
   }
 
   .text-page__body {
     display: grid;
     gap: 16px;
-    max-width: 720px;
-    margin-top: 24px;
+    margin-top: clamp(32px, 3.2vw, 62px);
     color: var(--yellow-100);
-    font-size: 15px;
-    font-weight: 300;
+    font-size: clamp(15px, 1.05vw, 20px);
     line-height: 1.6;
   }
 
@@ -39,7 +103,8 @@ const { title } = Astro.props;
   .text-page__body :global(h2) {
     margin-top: 16px;
     color: #fff;
-    font-size: 16px;
+    font-size: clamp(20px, 1.67vw, 32px);
     font-weight: 700;
+    line-height: 1.2;
   }
 </style>

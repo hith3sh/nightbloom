@@ -1,0 +1,14 @@
+---
+import { badge } from '../../lib/admin';
+
+interface Props {
+  status: string;
+  label?: string;
+  tone?: string;
+}
+const info = badge(Astro.props.status);
+const label = Astro.props.label ?? info.label;
+const tone = Astro.props.tone ?? info.tone;
+---
+
+<span class:list={['badge', tone && `badge--${tone}`]}>{label}</span>

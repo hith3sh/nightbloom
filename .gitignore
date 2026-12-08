@@ -22,3 +22,10 @@ pnpm-debug.log*
 
 # jetbrains setting folder
 .idea/
+
+# local Cloudflare state and secrets
+.wrangler/
+.dev.vars
+
+# site photos made by scripts/optimize-images.mjs
+public/img/

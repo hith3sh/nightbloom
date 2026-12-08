@@ -1,0 +1,198 @@
+---
+import Base from '../layouts/Base.astro';
+import '../styles/shop.css';
+import { first } from '../lib/db';
+import { readCart, writeCart, storefrontQuote, MAX_QUANTITY } from '../lib/cart';
+import { money, mediaUrl } from '../lib/format';
+
+const secure = Astro.url.protocol === 'https:';
+let lines = readCart(Astro.cookies);
+let error = '';
+
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('_action') ?? '');
+  const quantity = Math.max(0, Math.min(Math.trunc(Number(form.get('quantity') ?? 1)) || 0, MAX_QUANTITY));
+
+  if (action === 'add') {
+    // The product page sends the product, the colour and the size. Find the variant of that combination.
+    const variant = await first<{ id: number; available: number }>(
+      `SELECT v.id, v.on_hand - v.committed AS available FROM variants v JOIN products p ON p.id = v.product_id
+       WHERE p.id = ? AND p.status = 'active' AND v.colour_name = ? AND v.size = ?`,
+      Number(form.get('product_id')),
+      String(form.get('colour') ?? ''),
+      String(form.get('size') ?? ''),
+    );
+    const back = String(form.get('back') ?? '');
+    const backPath = /^\/products\/[\w-]+\/$/.test(back) ? back : '/products/';
+    if (!variant) return Astro.redirect(`${backPath}?error=size`);
+    const inCart = lines.find((line) => line.variantId === variant.id)?.quantity ?? 0;
+    if (variant.available < inCart + Math.max(quantity, 1)) return Astro.redirect(`${backPath}?error=stock`);
+    lines = inCart
+      ? lines.map((line) => (line.variantId === variant.id ? { ...line, quantity: Math.min(inCart + Math.max(quantity, 1), MAX_QUANTITY) } : line))
+      : [...lines, { variantId: variant.id, quantity: Math.max(quantity, 1) }];
+    writeCart(Astro.cookies, lines, secure);
+    return Astro.redirect('/cart/');
+  }
+  if (action === 'update' || action === 'remove') {
+    const variantId = Number(form.get('variant_id'));
+    lines = lines.map((line) => (line.variantId === variantId ? { ...line, quantity: action === 'remove' ? 0 : quantity } : line));
+    writeCart(Astro.cookies, lines, secure);
+    return Astro.redirect('/cart/');
+  }
+  error = 'This action does not exist.';
+}
+
+const q = await storefrontQuote(lines);
+// "Add one item or more." is not an error on the cart page: the empty cart has its own text.
+const errors = q.errors.filter((text) => !text.startsWith('Add one item'));
+const empty = q.lines.length === 0;
+---
+
+<Base title="Cart" noindex>
+  <div class="container shop">
+    <h1 class="shop__title">Your cart</h1>
+    {error && <p class="shop__error">{error}</p>}
+    {errors.length > 0 && <div class="shop__error">{errors.map((text) => <p>{text}</p>)}</div>}
+
+    {
+      empty ? (
+        <div class="shop__empty">
+          <p>Your cart is empty.</p>
+          <a class="btn" href="/products/">Shop all products</a>
+        </div>
+      ) : (
+        <div class="shop__cols">
+          <ul class="lines">
+            {q.lines.map((line) => (
+              <li class="line">
+                {line.image_key ? <img src={mediaUrl(line.image_key, true)} width="96" height="128" alt="" loading="lazy" /> : <span class="line__blank" />}
+                <div class="line__info">
+                  <p class="line__name">{line.name}</p>
+                  {line.label && <p class="line__meta">{line.label}</p>}
+                  <p class="line__meta">LKR {money(line.price_cents)}</p>
+                  <div class="qty">
+                    <form method="post">
+                      <input type="hidden" name="_action" value="update" />
+                      <input type="hidden" name="variant_id" value={line.id} />
+                      <button name="quantity" value={line.quantity - 1} aria-label={`One less ${line.name}`}>−</button>
+                    </form>
+                    <span aria-label="Quantity">{line.quantity}</span>
+                    <form method="post">
+                      <input type="hidden" name="_action" value="update" />
+                      <input type="hidden" name="variant_id" value={line.id} />
+                      <button
+                        name="quantity"
+                        value={line.quantity + 1}
+                        aria-label={`One more ${line.name}`}
+                        disabled={line.quantity >= MAX_QUANTITY || line.quantity >= line.on_hand - line.committed}
+                      >
+                        +
+                      </button>
+                    </form>
+                    <form method="post">
+                      <input type="hidden" name="_action" value="remove" />
+                      <input type="hidden" name="variant_id" value={line.id} />
+                      <button class="line__remove">Remove</button>
+                    </form>
+                  </div>
+                </div>
+                <p class="line__total">LKR {money(line.price_cents * line.quantity)}</p>
+              </li>
+            ))}
+          </ul>
+
+          <aside class="summary">
+            <div class="summary__row"><span>Subtotal</span><span>LKR {money(q.subtotal)}</span></div>
+            {q.discount > 0 && <div class="summary__row"><span>Discount</span><span>− LKR {money(q.discount)}</span></div>}
+            <div class="summary__row"><span>Delivery</span><span>{q.shipping === 0 ? 'Free' : `LKR ${money(q.shipping)}`}</span></div>
+            <div class="summary__row summary__row--total"><span>Total</span><span>LKR {money(q.total)}</span></div>
+            <p class="summary__note">You can add a promo code at checkout.</p>
+            {errors.length === 0 ? <a class="btn btn--white btn--block" href="/checkout/">Checkout</a> : <p class="summary__note">Change the cart to continue.</p>}
+            <a class="summary__link" href="/products/">Continue shopping</a>
+          </aside>
+        </div>
+      )
+    }
+  </div>
+</Base>
+
+<style>
+  .lines {
+    display: grid;
+    border-top: 0.5px solid #333;
+  }
+
+  .line {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) auto;
+    gap: 16px;
+    padding-block: 16px;
+    border-bottom: 0.5px solid #333;
+  }
+
+  .line img,
+  .line__blank {
+    width: 96px;
+    height: 128px;
+    object-fit: cover;
+    background: var(--chip);
+  }
+
+  .line__name {
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+
+  .line__meta {
+    color: #bbb;
+    font-size: 13px;
+  }
+
+  .line__total {
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .qty {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .qty button:not(.line__remove) {
+    width: 32px;
+    height: 32px;
+    border: 0.5px solid #888;
+    font-size: 16px;
+  }
+
+  .qty button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .line__remove {
+    margin-left: 8px;
+    text-decoration: underline;
+    font-size: 13px;
+    color: #bbb;
+  }
+
+  @media (max-width: 560px) {
+    .line {
+      grid-template-columns: 72px minmax(0, 1fr);
+    }
+
+    .line img,
+    .line__blank {
+      width: 72px;
+      height: 96px;
+    }
+
+    .line__total {
+      grid-column: 2;
+    }
+  }
+</style>
